@@ -1,9 +1,7 @@
 import type {
   AiConfig,
-  AllModuleKey,
   CircleSearchConfig,
   CompanionConfig,
-  GamepadConfig,
   ModuleMeta,
   ModuleState,
   NavModuleKey,
@@ -40,12 +38,11 @@ export const MODULES: Record<TopModuleKey, ModuleMeta> = {
   },
   companion: {
     name: 'Phone Link',
-    sub: 'Mobile & Controller',
+    sub: 'Mobile Companion',
     defaultOn: true,
     tabs: [
       ['pairing', 'Pairing'],
       ['features', 'Features'],
-      ['gamepad', 'Gamepad'],
       ['system', 'System'],
     ],
   },
@@ -62,7 +59,6 @@ export const MODULES: Record<TopModuleKey, ModuleMeta> = {
 };
 
 export const TOP_MOD_KEYS = Object.keys(MODULES) as TopModuleKey[];
-export const ALL_MOD_KEYS: AllModuleKey[] = [...TOP_MOD_KEYS, 'gamepad'];
 
 export const DEFAULT_PREFS: Readonly<UiPrefs> = Object.freeze({
   theme: 'dark',
@@ -81,12 +77,16 @@ function loadPrefsRaw(): Partial<UiPrefs> & { lastModule?: string } {
 const rawPrefs = loadPrefsRaw();
 const rawLastMod: string | undefined = rawPrefs.lastModule;
 const migratedLastModule: NavModuleKey =
+  rawLastMod === 'settings' || (rawLastMod && rawLastMod in MODULES)
+    ? (rawLastMod as NavModuleKey)
+    : 'voice';
+const rawLastTab = rawPrefs.lastTab || 'home';
+const migratedLastTab =
   rawLastMod === 'gamepad'
-    ? 'companion'
-    : rawLastMod === 'settings' || (rawLastMod && rawLastMod in MODULES)
-      ? (rawLastMod as NavModuleKey)
-      : 'voice';
-const migratedLastTab = rawLastMod === 'gamepad' ? 'gamepad' : rawPrefs.lastTab || 'home';
+    ? 'home'
+    : migratedLastModule === 'companion' && rawLastTab === 'gamepad'
+      ? 'pairing'
+      : rawLastTab;
 
 export const prefs: UiPrefs = {
   theme: (rawPrefs.theme as ThemeMode) || DEFAULT_PREFS.theme,
@@ -107,12 +107,11 @@ export const setupState = {
 };
 
 /** Per-module enable state matching Rust `AuraSettings.modules`. */
-export const modState: Record<AllModuleKey, ModuleState> = {
+export const modState: Record<TopModuleKey, ModuleState> = {
   voice: { enabled: MODULES.voice.defaultOn },
   search: { enabled: MODULES.search.defaultOn },
   companion: { enabled: MODULES.companion.defaultOn },
   scrcpy: { enabled: MODULES.scrcpy.defaultOn },
-  gamepad: { enabled: true },
 };
 
 export const csState: CircleSearchConfig = {
@@ -138,16 +137,6 @@ export const compState: CompanionConfig = {
   sensitivity: 1.2,
 };
 
-export const gamepadState: GamepadConfig = {
-  default_mode: 'action',
-  aim_sensitivity: 1.2,
-  gyro_sensitivity: 1.3,
-  gyro_deadzone: 0.08,
-  auto_sprint: true,
-  haptics: true,
-  auto_detect: true,
-};
-
 export const aiState: AiConfig = {
   enabled: false,
   voice_reply: true,
@@ -170,7 +159,6 @@ export function applyModuleSelection(selected: ReadonlyArray<TopModuleKey>): voi
   for (const key of TOP_MOD_KEYS) {
     modState[key].enabled = chosen.has(key);
   }
-  modState.gamepad.enabled = chosen.has('companion');
   setupState.completed = true;
 }
 
@@ -178,7 +166,6 @@ export function resetUiStateToDefaults(): void {
   for (const key of TOP_MOD_KEYS) {
     modState[key].enabled = MODULES[key].defaultOn;
   }
-  modState.gamepad.enabled = true;
   setupState.completed = true;
 
   csState.on_screen_trigger = false;
@@ -193,14 +180,6 @@ export function resetUiStateToDefaults(): void {
   compState.inertia_scrolling = true;
   compState.remote_terminal = false;
   compState.sensitivity = 1.2;
-
-  gamepadState.default_mode = 'action';
-  gamepadState.aim_sensitivity = 1.2;
-  gamepadState.gyro_sensitivity = 1.3;
-  gamepadState.gyro_deadzone = 0.08;
-  gamepadState.auto_sprint = true;
-  gamepadState.haptics = true;
-  gamepadState.auto_detect = true;
 
   aiState.enabled = false;
   aiState.voice_reply = true;

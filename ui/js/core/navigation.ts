@@ -1,4 +1,4 @@
-import type { AllModuleKey, NavModuleKey, TopModuleKey } from '../../types/models.js';
+import type { NavModuleKey, TopModuleKey } from '../../types/models.js';
 import { $, $$, setText } from './dom.js';
 import { emit } from './bus.js';
 import { MODULES, TOP_MOD_KEYS, modState, navState, prefs, savePrefs } from './state.js';
@@ -47,7 +47,7 @@ export function buildModuleSysRows(onPersist?: (msg: string) => void): void {
 }
 
 export function setModuleEnabled(
-  key: AllModuleKey,
+  key: TopModuleKey,
   enabled: boolean,
   onPersist?: (msg: string) => void
 ): void {
@@ -56,8 +56,7 @@ export function setModuleEnabled(
   applyModules();
   emit('module:toggled', { module: key, enabled: modState[key].enabled });
   if (onPersist) {
-    const label = key === 'gamepad' ? 'Game Controller' : MODULES[key].name;
-    onPersist(`${label} ${modState[key].enabled ? 'on' : 'off'}`);
+    onPersist(`${MODULES[key].name} ${modState[key].enabled ? 'on' : 'off'}`);
   }
 }
 
@@ -67,8 +66,6 @@ export function applyModules(): void {
     const input = $<HTMLInputElement>(`[data-mod-enabled="${key}"]`);
     if (input) input.checked = modState[key].enabled;
   }
-  const gpToggle = $<HTMLInputElement>('#toggle-gp-enabled');
-  if (gpToggle) gpToggle.checked = Boolean(modState.gamepad?.enabled);
 
   const isMod = (TOP_MOD_KEYS as readonly string[]).includes(navState.curModule);
   $('#page')?.classList.toggle(
@@ -95,9 +92,9 @@ export function showTab(id: string): void {
   emit('tab:changed', { module: navState.curModule, tab: id, prevTab });
 }
 
-export function showModule(key: NavModuleKey | 'gamepad', tab?: string): void {
-  const resolvedKey: NavModuleKey = key === 'gamepad' ? 'companion' : key;
-  const resolvedTab = key === 'gamepad' ? 'gamepad' : tab;
+export function showModule(key: NavModuleKey, tab?: string): void {
+  const resolvedKey: NavModuleKey = key;
+  const resolvedTab = tab;
   const isSettings = resolvedKey === 'settings';
   const mod = isSettings
     ? { name: 'Settings', tabs: SETTINGS_TABS }

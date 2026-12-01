@@ -45,14 +45,6 @@ class Store(ctx: Context) {
         get() = p.getBoolean("clipboard_sync", false)
         set(v) { p.edit().putBoolean("clipboard_sync", v).apply() }
 
-    var gpProfilesJson: String
-        get() = p.getString("gp_profiles_json", "") ?: ""
-        set(v) { p.edit().putString("gp_profiles_json", v).apply() }
-
-    var gpActiveProfileId: String
-        get() = p.getString("gp_active_profile", "preset_action") ?: "preset_action"
-        set(v) { p.edit().putString("gp_active_profile", v).apply() }
-
     val isPaired: Boolean get() = token.isNotEmpty() && ip.isNotEmpty()
 
     /** Unpair: wipe every pairing credential. UI preferences (speed, pad on/off) stay. */

@@ -40,7 +40,7 @@ impl Default for ModuleState {
     }
 }
 
-pub const MODULE_KEYS: [&str; 5] = ["voice", "search", "companion", "scrcpy", "gamepad"];
+pub const MODULE_KEYS: [&str; 4] = ["voice", "search", "companion", "scrcpy"];
 
 fn default_modules() -> HashMap<String, ModuleState> {
     let mut map = HashMap::new();
@@ -48,52 +48,7 @@ fn default_modules() -> HashMap<String, ModuleState> {
     map.insert("search".to_string(), ModuleState { enabled: true });
     map.insert("companion".to_string(), ModuleState { enabled: true });
     map.insert("scrcpy".to_string(), ModuleState { enabled: false });
-    map.insert("gamepad".to_string(), ModuleState { enabled: true });
     map
-}
-
-fn default_gamepad_mode() -> String {
-    "action".to_string()
-}
-
-fn default_gyro_sens() -> f32 {
-    1.3
-}
-
-fn default_gyro_deadzone() -> f32 {
-    0.08
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GamepadConfig {
-    #[serde(default = "default_gamepad_mode")]
-    pub default_mode: String,
-    #[serde(default = "default_sensitivity")]
-    pub aim_sensitivity: f32,
-    #[serde(default = "default_gyro_sens")]
-    pub gyro_sensitivity: f32,
-    #[serde(default = "default_gyro_deadzone")]
-    pub gyro_deadzone: f32,
-    #[serde(default = "default_true")]
-    pub auto_sprint: bool,
-    #[serde(default = "default_true")]
-    pub haptics: bool,
-    #[serde(default = "default_true")]
-    pub auto_detect: bool,
-}
-
-impl Default for GamepadConfig {
-    fn default() -> Self {
-        Self {
-            default_mode: default_gamepad_mode(),
-            aim_sensitivity: default_sensitivity(),
-            gyro_sensitivity: default_gyro_sens(),
-            gyro_deadzone: default_gyro_deadzone(),
-            auto_sprint: true,
-            haptics: true,
-            auto_detect: true,
-        }
-    }
 }
 
 fn default_cs_hotkey() -> String {
@@ -181,6 +136,7 @@ impl Default for CompanionConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AuraSettings {
     #[serde(default)]
     pub setup_completed: bool,
@@ -197,8 +153,6 @@ pub struct AuraSettings {
     #[serde(default)]
     pub companion: CompanionConfig,
     #[serde(default)]
-    pub gamepad: GamepadConfig,
-    #[serde(default)]
     pub ai: crate::ai::AiConfig,
 }
 
@@ -208,9 +162,6 @@ impl AuraSettings {
     }
 
     pub fn module_should_run_now_with(&self, key: &str, autostart_boot: bool, unlocked: bool) -> bool {
-        if key == "gamepad" && !self.module_enabled("companion") {
-            return false;
-        }
         if !self.module_enabled(key) {
             return false;
         }
@@ -256,18 +207,6 @@ impl AuraSettings {
         if self.companion.sensitivity <= 0.1 || self.companion.sensitivity > 5.0 {
             self.companion.sensitivity = default_sensitivity();
         }
-        if !matches!(self.gamepad.default_mode.as_str(), "action" | "racing" | "pro") {
-            self.gamepad.default_mode = default_gamepad_mode();
-        }
-        if self.gamepad.aim_sensitivity < 0.2 || self.gamepad.aim_sensitivity > 5.0 {
-            self.gamepad.aim_sensitivity = default_sensitivity();
-        }
-        if self.gamepad.gyro_sensitivity < 0.2 || self.gamepad.gyro_sensitivity > 5.0 {
-            self.gamepad.gyro_sensitivity = default_gyro_sens();
-        }
-        if self.gamepad.gyro_deadzone < 0.02 || self.gamepad.gyro_deadzone > 0.45 {
-            self.gamepad.gyro_deadzone = default_gyro_deadzone();
-        }
         self.ai.normalize();
     }
 
@@ -291,7 +230,6 @@ impl Default for AuraSettings {
             modules: default_modules(),
             circle_search: CircleSearchConfig::default(),
             companion: CompanionConfig::default(),
-            gamepad: GamepadConfig::default(),
             ai: crate::ai::AiConfig::default(),
         }
     }
@@ -507,5 +445,40 @@ mod tests {
         assert_eq!(incoming.companion.paired_device.as_deref(), Some("Pixel 9"));
         assert_eq!(incoming.companion.pairing_code.as_deref(), Some("123456"));
         assert!(!incoming.corner_pill);
+    }
+
+    #[test]
+    fn legacy_settings_with_removed_gamepad_fields_deserialize_and_normalize() {
+        let legacy_json = r#"{
+            "setup_completed": true,
+            "wake_word": "hey google",
+            "corner_pill": true,
+            "show_on_island": false,
+            "launch_at_login": false,
+            "auto_updater": true,
+            "modules": {
+                "voice": { "enabled": true },
+                "search": { "enabled": true },
+                "companion": { "enabled": true },
+                "scrcpy": { "enabled": false },
+                "gamepad": { "enabled": true }
+            },
+            "gamepad": {
+                "default_mode": "racing",
+                "aim_sensitivity": 1.8,
+                "gyro_sensitivity": 1.5,
+                "gyro_deadzone": 0.1,
+                "auto_sprint": false,
+                "haptics": true,
+                "auto_detect": true
+            }
+        }"#;
+        let mut parsed: AuraSettings =
+            serde_json::from_str(legacy_json).expect("legacy settings JSON must deserialize");
+        parsed.normalize();
+        assert!(!parsed.modules.contains_key("gamepad"));
+        assert_eq!(parsed.modules.len(), 4);
+        assert!(parsed.module_enabled("voice"));
+        assert!(parsed.module_enabled("companion"));
     }
 }

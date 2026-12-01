@@ -140,3 +140,22 @@ input:focus-visible + .slider { outline: 2px solid var(--accent-line); outline-o
   .side { position: static; flex: none; }
   .side h1 { font-size: 36px; }
 }
+
+/* First-Run 4-Module Chooser Modal */
+.setup-modal { max-width: 560px; }
+.setup-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 10px; margin-top: 4px;
+}
+.setup-card {
+  display: flex; flex-direction: column; gap: 5px; height: 100%; padding: 13px 14px; border-radius: 14px;
+  background: var(--panel); border: 1px solid var(--line); cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.setup-card:hover { border-color: var(--line-hi); background: var(--hover); }
+.setup-card.selected { border-color: var(--accent); background: var(--accent-soft); }
+.setup-card input { accent-color: var(--accent); width: 15px; height: 15px; margin-bottom: 2px; }
+.setup-card-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.setup-card-sub { font-size: 11px; line-height: 1.45; color: var(--dim); }
+.setup-btn-primary {
+  background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent);
+}

@@ -1,5 +1,4 @@
 export type TopModuleKey = 'voice' | 'search' | 'companion' | 'scrcpy';
-export type AllModuleKey = TopModuleKey | 'gamepad';
 export type NavModuleKey = TopModuleKey | 'settings';
 export type ThemeMode = 'dark' | 'light' | 'system';
 
@@ -37,16 +36,6 @@ export interface CompanionConfig {
   sensitivity: number;
 }
 
-export interface GamepadConfig {
-  default_mode: string;
-  aim_sensitivity: number;
-  gyro_sensitivity: number;
-  gyro_deadzone: number;
-  auto_sprint: boolean;
-  haptics: boolean;
-  auto_detect: boolean;
-}
-
 export interface AiConfig {
   enabled: boolean;
   voice_reply: boolean;
@@ -66,10 +55,9 @@ export interface AuraSettingsPayload {
   show_on_island: boolean;
   launch_at_login: boolean;
   auto_updater: boolean;
-  modules: Record<AllModuleKey, ModuleState>;
+  modules: Record<TopModuleKey, ModuleState>;
   circle_search: CircleSearchConfig;
   companion: CompanionConfig;
-  gamepad: GamepadConfig;
   ai: AiConfig;
 }
 
@@ -77,29 +65,6 @@ export interface UiPrefs {
   theme: ThemeMode;
   lastModule: NavModuleKey;
   lastTab: string;
-}
-
-export interface GamepadProfile {
-  id: string;
-  name: string;
-  category?: string;
-  description?: string;
-  gyro?: boolean;
-  items?: unknown[];
-}
-
-export interface GamepadStore {
-  active_profile_id: string;
-  detected_game?: string | null;
-  profiles: GamepadProfile[];
-}
-
-export interface GamepadStatus {
-  enabled: boolean;
-  connected: boolean;
-  held_keys_count: number;
-  total_packets: number;
-  vigem_installed: boolean;
 }
 
 export interface ScrcpyPrefs {
@@ -183,10 +148,10 @@ export interface TranslateLine {
 }
 
 export interface NexusEventMap {
-  'module:toggled': { module: AllModuleKey; enabled: boolean };
+  'module:toggled': { module: TopModuleKey; enabled: boolean };
   'module:changed': { module: NavModuleKey; tab: string; prevModule: NavModuleKey };
   'tab:changed': { module: NavModuleKey; tab: string; prevTab: string };
   'settings:sync': undefined;
-  'settings:saved': { modules: Record<AllModuleKey, ModuleState> };
+  'settings:saved': { modules: Record<TopModuleKey, ModuleState> };
   'companion:pairing-changed': { paired: boolean };
 }

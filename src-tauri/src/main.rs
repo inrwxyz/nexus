@@ -11,7 +11,6 @@ pub mod companion;
 pub mod engine;
 pub mod executor;
 pub mod file_search;
-pub mod gamepad;
 pub mod input;
 pub mod island_bridge;
 pub mod media_native;
@@ -141,7 +140,6 @@ fn show_settings_window(app: &AppHandle) {
         voice::set_listening_allowed(current.module_should_run_now("voice"));
         modules::circle_search::sync_with_settings(&current, true);
         modules::scrcpy::sync_with_settings(&current);
-        gamepad::sync_with_settings(&current);
     }
     if let Some(w) = app.get_webview_window("main") {
         set_webview_low_memory(&w, false);
@@ -192,7 +190,6 @@ fn save_settings(
     voice::set_listening_allowed(normalized.module_should_run_now("voice"));
     modules::circle_search::sync_with_settings(&normalized, true);
     modules::scrcpy::sync_with_settings(&normalized);
-    gamepad::sync_with_settings(&normalized);
 
     true
 }
@@ -429,14 +426,6 @@ fn main() {
             modules::scrcpy::sc_qr_status,
             modules::scrcpy::sc_qr_cancel,
             modules::scrcpy::sc_kill_adb,
-            gamepad::get_gamepad_status,
-            gamepad::release_gamepad_inputs,
-            gamepad::get_gamepad_profiles,
-            gamepad::select_gamepad_profile,
-            gamepad::save_gamepad_profile,
-            gamepad::delete_gamepad_profile,
-            gamepad::reset_gamepad_preset,
-            gamepad::push_active_gamepad_profile,
             ai::commands::ai_list_keys,
             ai::commands::ai_add_key,
             ai::commands::ai_remove_key,
@@ -466,8 +455,6 @@ fn main() {
             modules::circle_search::init(handle.clone(), &initial_settings);
             modules::scrcpy::sync_with_settings(&initial_settings);
             companion::set_app_handle(handle.clone());
-            gamepad::sync_with_settings(&initial_settings);
-            gamepad::profiles::start_auto_detector(handle.clone(), settings_state.clone());
 
             if initial_settings.auto_updater {
                 let handle_upd = handle.clone();
@@ -524,7 +511,6 @@ fn main() {
                         let _ = toggle_mic_mute(app.clone());
                     }
                     "quit" => {
-                        gamepad::release_all();
                         modules::scrcpy::sc_stop();
                         app.exit(0);
                     }

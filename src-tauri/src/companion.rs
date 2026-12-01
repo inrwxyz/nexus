@@ -40,7 +40,6 @@ pub fn emit_pairing_changed(s: &AuraSettings) {
             serde_json::json!({
                 "paired": s.companion.auth_token.is_some(),
                 "device": s.companion.paired_device,
-                "gamepad_enabled": crate::gamepad::is_enabled(),
                 "remote_terminal": s.module_enabled("companion") && s.companion.remote_terminal,
             }),
         );
@@ -200,14 +199,13 @@ pub fn generate_pairing_qr(s: &mut AuraSettings) -> serde_json::Value {
     })
 }
 
-/// Revoke the phone's session, push instant UDP disconnect to phone, suspend gamepad, and notify PC UI.
+/// Revoke the phone's session, push instant UDP disconnect to phone, and notify PC UI.
 pub fn revoke(s: &mut AuraSettings) {
     let _ = crate::trackpad::push_udp_to_phone("{\"type\":\"unauthorized\"}");
     s.companion.auth_token = None;
     s.companion.paired_device = None;
     s.companion.pairing_code = Some(new_key());
     save_settings(s);
-    crate::gamepad::sync_with_settings(s);
     emit_pairing_changed(s);
 }
 
@@ -309,8 +307,6 @@ pub fn handle_bytes(
             audio_switch(&full, stream, state)
         }
         ("GET", "/api/companion/audio/sessions") => audio_sessions(head, stream, state),
-        ("GET", "/api/companion/gamepad/profiles") => gamepad_profiles_get(head, stream, state),
-        ("POST", "/api/companion/gamepad/profile") => gamepad_profile_save(head, body, stream, state),
         _ => err(stream, 404, "Not Found", "Unknown companion endpoint"),
     }
     true
@@ -345,8 +341,6 @@ fn status(request: &str, stream: &mut TcpStream, state: &Arc<Mutex<AuraSettings>
             "voice_relay": s.companion.voice_relay,
             "touchpad": s.companion.touchpad,
             "remote_terminal": s.module_enabled("companion") && s.companion.remote_terminal,
-            "gamepad_enabled": s.module_should_run_now("gamepad") && s.module_should_run_now("companion") && s.companion.auth_token.is_some(),
-            "gamepad": s.gamepad,
             "udp_port": UDP_PORT,
             "mac": local_mac(),
         });
@@ -397,7 +391,6 @@ fn pair(request: &str, stream: &mut TcpStream, state: &Arc<Mutex<AuraSettings>>)
     s.companion.paired_device = Some(device.clone());
     s.companion.pairing_code = None; // key is one-time
     save_settings(&mut s);
-    crate::gamepad::sync_with_settings(&s);
     emit_pairing_changed(&s);
     drop(s);
 
@@ -532,99 +525,6 @@ fn clipboard(head: &str, body: &[u8], stream: &mut TcpStream, state: &Arc<Mutex<
         }
         Err(msg) => err(stream, 500, "Internal Server Error", &msg),
     }
-}
-
-fn gamepad_profiles_get(request: &str, stream: &mut TcpStream, state: &Arc<Mutex<AuraSettings>>) {
-    let tok = bearer_token(request).unwrap_or_default();
-    let (token_ok, allowed, auto_detect) = {
-        let s = state.lock().unwrap();
-        (
-            token_matches(&s, &tok),
-            s.module_enabled("companion") && s.module_enabled("gamepad"),
-            s.gamepad.auto_detect,
-        )
-    };
-    if !token_ok {
-        return err(stream, 401, "Unauthorized", "Unauthorized");
-    }
-    if !allowed {
-        return err(stream, 403, "Forbidden", "Game Controller is disabled on PC");
-    }
-    let snap = crate::gamepad::profiles::get_store_snapshot();
-    respond(
-        stream,
-        200,
-        "OK",
-        serde_json::json!({
-            "status": "ok",
-            "auto_detect": auto_detect,
-            "active_profile_id": snap.active_profile_id,
-            "detected_game": snap.detected_game,
-            "profiles": snap.profiles,
-        }),
-    );
-}
-
-fn gamepad_profile_save(
-    head: &str,
-    body: &[u8],
-    stream: &mut TcpStream,
-    state: &Arc<Mutex<AuraSettings>>,
-) {
-    let tok = bearer_token(head).unwrap_or_default();
-    let (token_ok, allowed) = {
-        let s = state.lock().unwrap();
-        (
-            token_matches(&s, &tok),
-            s.module_enabled("companion") && s.module_enabled("gamepad"),
-        )
-    };
-    if !token_ok {
-        return err(stream, 401, "Unauthorized", "Unauthorized");
-    }
-    if !allowed {
-        return err(stream, 403, "Forbidden", "Game Controller is disabled on PC");
-    }
-
-    #[derive(serde::Deserialize)]
-    struct SaveReq {
-        #[serde(default)]
-        make_active: Option<bool>,
-        #[serde(default)]
-        select_only: Option<bool>,
-        #[serde(default)]
-        profile_id: Option<String>,
-        profile: Option<crate::gamepad::profiles::GamepadProfile>,
-    }
-
-    let req: SaveReq = match serde_json::from_slice(body) {
-        Ok(r) => r,
-        Err(_) => return err(stream, 400, "Bad Request", "Malformed gamepad profile payload"),
-    };
-
-    if req.select_only.unwrap_or(false) {
-        if let Some(pid) = req.profile_id {
-            return match crate::gamepad::profiles::select_profile(&pid, false) {
-                Ok(snap) => respond(stream, 200, "OK", serde_json::json!({ "status": "ok", "active_profile_id": snap.active_profile_id, "profiles": snap.profiles })),
-                Err(msg) => err(stream, 404, "Not Found", &msg),
-            };
-        }
-    }
-
-    let Some(prof) = req.profile else {
-        return err(stream, 400, "Bad Request", "Missing profile");
-    };
-    let snap = crate::gamepad::profiles::upsert_profile(prof, req.make_active.unwrap_or(true), false);
-    respond(
-        stream,
-        200,
-        "OK",
-        serde_json::json!({
-            "status": "ok",
-            "active_profile_id": snap.active_profile_id,
-            "profiles": snap.profiles,
-        }),
-    );
 }
 
 #[cfg(test)]

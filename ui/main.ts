@@ -10,7 +10,6 @@ import { initVoiceFeature } from './js/features/voice/index.js';
 import { initCircleSearchFeature } from './js/features/circle-search/index.js';
 import { initCompanionFeature } from './js/features/companion/index.js';
 import { initScrcpyFeature } from './js/features/scrcpy/index.js';
-import { initGamepadFeature } from './js/features/gamepad/index.js';
 import { initSettingsAppFeature } from './js/features/settings-app/index.js';
 
 initTheme();
@@ -25,7 +24,6 @@ initSidebarNav();
 initVoiceFeature();
 initCompanionFeature();
 initScrcpyFeature();
-initGamepadFeature();
 initSettingsAppFeature();
 
 showModule('voice', 'home');

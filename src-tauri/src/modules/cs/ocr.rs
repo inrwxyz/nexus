@@ -174,45 +174,66 @@ fn sample_box_colors(w: u32, h: u32, bgra: &[u8], lx: f32, ly: f32, lw: f32, lh:
     }
 }
 
-fn sample_luma_stats(bgra: &[u8]) -> (usize, usize, usize) {
+fn sample_luma_stats(bgra: &[u8]) -> (usize, usize, usize, Vec<u32>, Vec<u32>) {
     let px_count = bgra.len() / 4;
     if px_count == 0 {
-        return (0, 0, 0);
+        return (0, 0, 0, Vec::new(), Vec::new());
     }
     let step = (px_count / 2500).max(1);
     let mut dark = 0usize;
     let mut bright = 0usize;
     let mut total = 0usize;
+    let mut dark_lumas = Vec::new();
+    let mut all_lumas = Vec::new();
     for px in bgra.as_chunks::<4>().0.iter().step_by(step) {
         let luma = (77u32 * px[2] as u32 + 150u32 * px[1] as u32 + 29u32 * px[0] as u32) >> 8;
-        if luma < 110 {
+        if luma < 115 {
             dark += 1;
+            dark_lumas.push(luma);
         }
         if luma >= 215 {
             bright += 1;
         }
+        all_lumas.push(luma);
         total += 1;
     }
-    (dark, bright, total)
+    (dark, bright, total, dark_lumas, all_lumas)
 }
 
-/// Smoothly inverts dark UI regions (preserving ClearType antialiasing across 30..210 luma)
-/// so muted grey-on-dark UI text reads cleanly when Pass 1 misses it.
+/// Smoothly normalizes and inverts dark UI regions using the image's own dark surface baseline
+/// and text ceiling (preserving ClearType antialiasing) so white and muted-grey text on
+/// #000 / #1e1e1e / #313338 themes reads cleanly without washed-out contrast.
 fn build_smooth_dark_invert(bgra: &[u8]) -> Option<Vec<u8>> {
-    let (dark, _, total) = sample_luma_stats(bgra);
-    if total == 0 || dark * 100 < total * 8 {
+    let (dark, _, total, mut dark_lumas, all_lumas) = sample_luma_stats(bgra);
+    if total == 0 || dark * 100 < total * 6 || dark_lumas.is_empty() {
         return None;
     }
+
+    dark_lumas.sort_unstable();
+    let dark_bg = dark_lumas[dark_lumas.len() * 35 / 100].min(85);
+    let black_floor = (dark_bg + 8).min(96);
+
+    let mut text_lumas: Vec<u32> = all_lumas
+        .into_iter()
+        .filter(|&l| l > black_floor + 12 && l <= 220)
+        .collect();
+    let white_ceil = if text_lumas.is_empty() {
+        (black_floor + 110).min(195)
+    } else {
+        text_lumas.sort_unstable();
+        text_lumas[text_lumas.len() * 88 / 100].clamp(black_floor + 55, 195)
+    };
+    let span = (white_ceil - black_floor).max(1);
 
     let mut out = vec![255u8; bgra.len()];
     for (src, dst) in bgra.as_chunks::<4>().0.iter().zip(out.as_chunks_mut::<4>().0.iter_mut()) {
         let luma = (77u32 * src[2] as u32 + 150u32 * src[1] as u32 + 29u32 * src[0] as u32) >> 8;
-        let v = if luma <= 30 {
+        let v = if luma <= black_floor {
             255u8
-        } else if luma >= 210 {
+        } else if luma >= white_ceil {
             0u8
         } else {
-            (255 - ((luma - 30) * 255 / 180)) as u8
+            (255 - ((luma - black_floor) * 255 / span)) as u8
         };
         dst[0] = v;
         dst[1] = v;
@@ -225,7 +246,7 @@ fn build_smooth_dark_invert(bgra: &[u8]) -> Option<Vec<u8>> {
 /// Smoothly extracts bright white glyphs on colored/pastel surfaces (such as desktop icon labels
 /// over wallpaper) into dark-on-white without harsh binary clipping.
 fn build_smooth_bright_mask(bgra: &[u8]) -> Option<Vec<u8>> {
-    let (_, bright, total) = sample_luma_stats(bgra);
+    let (_, bright, total, _, _) = sample_luma_stats(bgra);
     if total == 0 || bright * 1000 < total || bright * 100 > total * 48 {
         return None;
     }
@@ -526,9 +547,69 @@ fn run_ocr_with_engine(
     Ok((out, fallback_text))
 }
 
+fn box_quality_score(b: &OcrLineBox) -> i32 {
+    let trimmed = b.text.trim();
+    let mut alnum = 0i32;
+    let mut letters = 0i32;
+    let mut junk = 0i32;
+    for c in trimmed.chars() {
+        if c.is_alphabetic() {
+            letters += 1;
+            alnum += 1;
+        } else if c.is_alphanumeric() {
+            alnum += 1;
+        } else if !c.is_whitespace()
+            && !matches!(
+                c,
+                '.' | ',' | ':' | ';' | '-' | '_' | '/' | '(' | ')' | '\'' | '"' | '?' | '!' | '%' | '+' | '&'
+            )
+        {
+            junk += 1;
+        }
+    }
+    let words = trimmed
+        .split_whitespace()
+        .filter(|w| w.chars().any(|c| c.is_alphanumeric()))
+        .count() as i32;
+    alnum * 4 + letters * 2 + words * 3 - junk * 8
+}
+
+/// Merges OCR boxes from rescue passes into `dst`, replacing weaker/truncated overlapping
+/// detections (common when Pass 1 reads partial noise on dark UIs) instead of discarding better ones.
 fn merge_best_boxes(dst: &mut Vec<OcrLineBox>, extra: Vec<OcrLineBox>) {
     for candidate in extra {
-        if !dst.iter().any(|existing| boxes_overlap(existing, &candidate)) {
+        let overlap_indices: Vec<usize> = dst
+            .iter()
+            .enumerate()
+            .filter_map(|(i, existing)| boxes_overlap(existing, &candidate).then_some(i))
+            .collect();
+
+        if overlap_indices.is_empty() {
+            dst.push(candidate);
+            continue;
+        }
+
+        let cand_score = box_quality_score(&candidate);
+        let cand_alnum = candidate.text.chars().filter(|c| c.is_alphanumeric()).count();
+
+        let should_replace = if overlap_indices.len() == 1 {
+            cand_score > box_quality_score(&dst[overlap_indices[0]])
+        } else {
+            let existing_alnum_sum: usize = overlap_indices
+                .iter()
+                .map(|&i| dst[i].text.chars().filter(|c| c.is_alphanumeric()).count())
+                .sum();
+            let existing_score_sum: i32 = overlap_indices
+                .iter()
+                .map(|&i| box_quality_score(&dst[i]).max(0))
+                .sum();
+            cand_alnum > existing_alnum_sum + 1 && cand_score > existing_score_sum
+        };
+
+        if should_replace {
+            for &idx in overlap_indices.iter().rev() {
+                dst.remove(idx);
+            }
             dst.push(candidate);
         }
     }
@@ -564,12 +645,16 @@ pub fn extract_text_offline(
         merge_best_boxes(&mut line_boxes, found);
     }
 
-    // Pass 2 & 3 (non-destructive smooth ramps): rescue muted grey dark-mode UI lines and
-    // bright white labels on colored surfaces/wallpapers, adding ONLY non-overlapping missed boxes.
-    for rescue_src in [build_smooth_dark_invert(bgra), build_smooth_bright_mask(bgra)]
-        .into_iter()
-        .flatten()
-    {
+    // Pass 2 & 3 (non-destructive smooth ramps): rescue dark-mode UI lines (replacing any broken
+    // Pass 1 fragments via quality comparison) and bright white labels on colored surfaces/wallpapers.
+    let rescue_passes = [
+        (build_smooth_dark_invert(bgra), 1usize),
+        (build_smooth_bright_mask(bgra), 2usize),
+    ];
+    for (maybe_src, min_alnum) in rescue_passes {
+        let Some(rescue_src) = maybe_src else {
+            continue;
+        };
         let (_, _, row, roh, rbuf) = prepare_ocr_buffer(w, h, &rescue_src);
         if row == ow && roh == oh {
             if let Ok(rbitmap) = build_software_bitmap(row, roh, &rbuf) {
@@ -582,7 +667,7 @@ pub fn extract_text_offline(
                         }
                         let clean: Vec<OcrLineBox> = found
                             .into_iter()
-                            .filter(|b| b.text.chars().filter(|c| c.is_alphanumeric()).count() >= 2)
+                            .filter(|b| b.text.chars().filter(|c| c.is_alphanumeric()).count() >= min_alnum)
                             .collect();
                         merge_best_boxes(&mut line_boxes, clean);
                     }
@@ -783,5 +868,74 @@ mod tests {
         );
         assert!(out.line_boxes.iter().any(|b| b.text.contains("4096") && b.width < 90.0));
         assert!(out.line_boxes.iter().any(|b| b.text.contains("5800") && b.x > 200.0));
+    }
+
+    #[test]
+    fn dark_charcoal_surface_extracts_all_white_and_grey_lines() {
+        // Simulates Discord/modern dark surface (#313338 -> BGR [56, 51, 49]) with muted grey
+        // and crisp white lines so adaptive dark inversion reads every line cleanly.
+        let top = render_test_bgra(
+            320,
+            90,
+            [56, 51, 49],
+            0x00a49b94, // #949ba4 muted grey in BGR
+            -15,
+            16,
+            12,
+            "Direct Messages",
+        );
+        let bottom = render_test_bgra(
+            320,
+            90,
+            [56, 51, 49],
+            0x00f5f3f2, // crisp light text in BGR
+            -15,
+            16,
+            48,
+            "Search conversation",
+        );
+        let mut combined = top;
+        for y in 44..90usize {
+            let row_start = y * 320 * 4;
+            let row_end = (y + 1) * 320 * 4;
+            combined[row_start..row_end].copy_from_slice(&bottom[row_start..row_end]);
+        }
+
+        let out = extract_text_offline(320, 90, &combined, 0, 0).expect("dark charcoal OCR failed");
+        assert!(
+            out.text.contains("Direct") && out.text.contains("Messages"),
+            "charcoal dark UI missed line 1: {}",
+            out.text
+        );
+        assert!(
+            out.text.contains("Search") && out.text.contains("conversation"),
+            "charcoal dark UI missed line 2: {}",
+            out.text
+        );
+    }
+
+    #[test]
+    fn merge_best_boxes_replaces_overlapping_garbled_fragment_with_clean_detection() {
+        let mut boxes = vec![OcrLineBox {
+            text: "S".to_string(),
+            x: 20.0,
+            y: 12.0,
+            width: 85.0,
+            height: 20.0,
+            bg_color: "rgb(49, 51, 56)".to_string(),
+            fg_color: "#f8fafc".to_string(),
+        }];
+        let candidate = vec![OcrLineBox {
+            text: "Settings Menu".to_string(),
+            x: 18.0,
+            y: 11.0,
+            width: 110.0,
+            height: 22.0,
+            bg_color: "rgb(49, 51, 56)".to_string(),
+            fg_color: "#f8fafc".to_string(),
+        }];
+        merge_best_boxes(&mut boxes, candidate);
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(boxes[0].text, "Settings Menu");
     }
 }

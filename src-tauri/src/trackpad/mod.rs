@@ -164,22 +164,18 @@ pub fn start_trackpad_listener(settings_state: Arc<Mutex<AuraSettings>>) {
                 continue;
             }
 
-            let (tp_enabled, gp_enabled, sensitivity, gp_cfg, token) = {
+            let (tp_enabled, sensitivity, token) = {
                 let s = settings_state.lock().unwrap();
                 let master = s.module_enabled("companion");
                 let tp = s.companion.touchpad;
-                let gp = s.module_enabled("gamepad");
-                (master && tp, master && gp, s.companion.sensitivity, s.gamepad.clone(), s.companion.auth_token.clone())
+                (master && tp, s.companion.sensitivity, s.companion.auth_token.clone())
             };
 
-            if !tp_enabled && !gp_enabled {
+            if !tp_enabled {
                 continue;
             }
 
             if buffer[0] == b'{' {
-                if !tp_enabled {
-                    continue;
-                }
                 if let Ok(pkt) = serde_json::from_slice::<JsonPacket>(&buffer[..len]) {
                     match &token {
                         Some(expected) if &pkt.token == expected => {
@@ -204,16 +200,6 @@ pub fn start_trackpad_listener(settings_state: Arc<Mutex<AuraSettings>>) {
                     }
                 }
 
-                if buffer[4] == crate::gamepad::PKT_GAMEPAD {
-                    if gp_enabled {
-                        crate::gamepad::handle_binary_packet(&buffer[..len], &gp_cfg);
-                    }
-                    continue;
-                }
-
-                if !tp_enabled {
-                    continue;
-                }
                 let event_type = buffer[4];
                 let param = buffer[5];
                 let flags = u16::from_le_bytes([buffer[6], buffer[7]]);

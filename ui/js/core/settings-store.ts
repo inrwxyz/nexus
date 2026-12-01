@@ -4,12 +4,10 @@ import { emit } from './bus.js';
 import { invoke } from './tauri.js';
 import { showToast } from './toast.js';
 import {
-  ALL_MOD_KEYS,
   TOP_MOD_KEYS,
   aiState,
   compState,
   csState,
-  gamepadState,
   modState,
   setupState,
 } from './state.js';
@@ -37,7 +35,7 @@ function applyLoadedSettings(data: Partial<AuraSettingsPayload> | null | undefin
   if (typeof data.auto_updater === 'boolean' && tUpdater) tUpdater.checked = data.auto_updater;
 
   if (data.modules && typeof data.modules === 'object') {
-    for (const key of ALL_MOD_KEYS) {
+    for (const key of TOP_MOD_KEYS) {
       const entry = data.modules[key];
       if (entry && typeof entry.enabled === 'boolean') {
         modState[key].enabled = entry.enabled;
@@ -52,10 +50,6 @@ function applyLoadedSettings(data: Partial<AuraSettingsPayload> | null | undefin
   if (data.companion && typeof data.companion === 'object') {
     Object.assign(compState, data.companion);
     compState.paired = Boolean(data.companion.auth_token || data.companion.paired_device);
-  }
-
-  if (data.gamepad && typeof data.gamepad === 'object') {
-    Object.assign(gamepadState, data.gamepad);
   }
 
   if (data.ai && typeof data.ai === 'object') {
@@ -110,15 +104,6 @@ export async function saveSettings(toastMsg?: string): Promise<void> {
       // Backend owns companion pairing secrets; never push stale/null tokens from UI.
       auth_token: null,
       pairing_code: null,
-    },
-    gamepad: {
-      default_mode: gamepadState.default_mode || 'action',
-      aim_sensitivity: Number(gamepadState.aim_sensitivity) || 1.2,
-      gyro_sensitivity: Number(gamepadState.gyro_sensitivity) || 1.3,
-      gyro_deadzone: Number(gamepadState.gyro_deadzone) || 0.08,
-      auto_sprint: gamepadState.auto_sprint !== false,
-      haptics: gamepadState.haptics !== false,
-      auto_detect: gamepadState.auto_detect !== false,
     },
     ai: {
       enabled: Boolean(aiState.enabled),

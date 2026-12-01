@@ -14,10 +14,7 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.Locale
-import java.util.zip.CRC32
 
 class PairResult(val token: String?, val error: String?, val mac: String = "", val pcName: String = "Windows PC")
 
@@ -28,15 +25,6 @@ data class TerminalResult(val ok: Boolean, val exitCode: Int, val output: String
 enum class Reply { Done, Failed, Offline, Unauthorized }
 
 enum class PcState { Online, Offline, Unauthorized }
-
-data class GamepadRemoteConfig(
-    val enabled: Boolean = true,
-    val defaultMode: String = "action",
-    val aimSensitivity: Float = 1.2f,
-    val gyroSensitivity: Float = 1.3f,
-    val gyroDeadzone: Float = 0.08f,
-    val haptics: Boolean = true,
-)
 
 /**
  * Everything is event-driven: no timers, no polling loops.
@@ -54,12 +42,9 @@ class Net {
     /** Called on the main thread when the PC rejects our token (401 or UDP "unauthorized"). */
     @Volatile var onUnauthorized: (() -> Unit)? = null
     @Volatile var onAutoKeyboard: ((Boolean) -> Unit)? = null
-    @Volatile var onGamepadProfile: ((String) -> Unit)? = null
     @Volatile var lastMac: String = ""
     @Volatile var lastPcName: String = "Windows PC"
     @Volatile var remoteTerminalEnabled: Boolean = false
-    @Volatile var gamepadConfig: GamepadRemoteConfig = GamepadRemoteConfig()
-    @Volatile private var tokenCrc: Int = 0
 
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -94,10 +79,6 @@ class Net {
                         val open = msg.contains("\"open\":true")
                         main.post { onAutoKeyboard?.invoke(open) }
                     }
-                    if (msg.contains("gamepad_profile")) {
-                        val pid = try { JSONObject(msg).optString("profile_id") } catch (_: Exception) { "" }
-                        if (pid.isNotEmpty()) main.post { onGamepadProfile?.invoke(pid) }
-                    }
                 } catch (_: Exception) {
                     break
                 }
@@ -118,52 +99,19 @@ class Net {
         this.token = token
         this.udpPort = udpPort
         this.addr = null
-        val crc = CRC32()
-        crc.update(token.toByteArray(Charsets.UTF_8))
-        this.tokenCrc = crc.value.toInt()
     }
 
     fun clear() {
         token = ""
-        tokenCrc = 0
         remoteTerminalEnabled = false
-        gamepadConfig = GamepadRemoteConfig()
         try { socket?.close() } catch (_: Exception) {}
         socket = null
     }
 
-    // ---- UDP trackpad & gamepad ----
+    // ---- UDP trackpad ----
     private fun udp(json: String) {
         if (token.isEmpty()) return
         queue.trySend(json.toByteArray(Charsets.UTF_8))
-    }
-
-    /** Zero-overhead 24-byte binary gamepad frame on UDP 41781. */
-    fun sendGamepadFrame(
-        flags: Int,
-        buttonsMask: Int,
-        lx: Float,
-        ly: Float,
-        aimDx: Int,
-        aimDy: Int,
-        customVks: IntArray,
-    ) {
-        if (token.isEmpty()) return
-        val buf = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
-        buf.putInt(tokenCrc)
-        buf.put(0x10.toByte())
-        buf.put((flags and 0xFF).toByte())
-        buf.putShort((buttonsMask and 0xFFFF).toShort())
-        buf.putShort((lx.coerceIn(-1f, 1f) * 32767f).toInt().toShort())
-        buf.putShort((ly.coerceIn(-1f, 1f) * 32767f).toInt().toShort())
-        buf.putShort(aimDx.coerceIn(-32767, 32767).toShort())
-        buf.putShort(aimDy.coerceIn(-32767, 32767).toShort())
-        for (i in 0 until 4) {
-            val vk = if (i < customVks.size) customVks[i] else 0
-            buf.put((vk and 0xFF).toByte())
-        }
-        buf.putInt(0)
-        queue.trySend(buf.array())
     }
 
     fun move(dx: Float, dy: Float) =
@@ -271,15 +219,6 @@ fun up(btn: String) = udp("{\"token\":\"$token\",\"type\":\"up\",\"btn\":\"$btn\
         r.json?.optString("pc_name")?.takeIf { it.isNotEmpty() }?.let { lastPcName = it }
         r.json?.let { j ->
             remoteTerminalEnabled = j.optBoolean("remote_terminal", false)
-            val gp = j.optJSONObject("gamepad")
-            gamepadConfig = GamepadRemoteConfig(
-                enabled = j.optBoolean("gamepad_enabled", true),
-                defaultMode = gp?.optString("default_mode", "action") ?: "action",
-                aimSensitivity = (gp?.optDouble("aim_sensitivity", 1.2) ?: 1.2).toFloat(),
-                gyroSensitivity = (gp?.optDouble("gyro_sensitivity", 1.3) ?: 1.3).toFloat(),
-                gyroDeadzone = (gp?.optDouble("gyro_deadzone", 0.08) ?: 0.08).toFloat(),
-                haptics = gp?.optBoolean("haptics", true) ?: true,
-            )
         }
         return PcState.Online
     }
@@ -374,44 +313,6 @@ fun up(btn: String) = udp("{\"token\":\"$token\",\"type\":\"up\",\"btn\":\"$btn\
             }
             true
         } catch (_: Exception) { false }
-    }
-
-    /** Pull all saved & built-in gamepad profiles from PC. */
-    suspend fun fetchGamepadProfiles(): RemoteGamepadStore? {
-        if (token.isEmpty()) return null
-        val r = http(ip, port, "GET", "/api/companion/gamepad/profiles", null, token, readMs = 5000) ?: return null
-        if (r.code == 401) { fireUnauthorized(); return null }
-        if (r.code != 200 || r.json == null) return null
-        val activeId = r.json.optString("active_profile_id", "preset_action")
-        val detected = r.json.optString("detected_game", "").takeIf { it.isNotEmpty() }
-        val arr = r.json.optJSONArray("profiles") ?: return null
-        val list = GameProfileStore.load(arr.toString())
-        return RemoteGamepadStore(activeId, detected, list)
-    }
-
-    /** Push an edited or custom profile to PC so it persists across devices & restarts. */
-    suspend fun saveGamepadProfile(profile: GameProfile, makeActive: Boolean = true): RemoteGamepadStore? {
-        if (token.isEmpty()) return null
-        val body = JSONObject()
-            .put("make_active", makeActive)
-            .put("profile", GameProfileStore.profileToJson(profile))
-            .toString()
-        val r = http(ip, port, "POST", "/api/companion/gamepad/profile", body, token, readMs = 5000) ?: return null
-        if (r.code == 401) { fireUnauthorized(); return null }
-        if (r.code != 200 || r.json == null) return null
-        val activeId = r.json.optString("active_profile_id", profile.id)
-        val arr = r.json.optJSONArray("profiles") ?: return null
-        return RemoteGamepadStore(activeId, null, GameProfileStore.load(arr.toString()))
-    }
-
-    suspend fun selectGamepadProfileOnPc(profileId: String): Boolean {
-        if (token.isEmpty()) return false
-        val body = JSONObject()
-            .put("select_only", true)
-            .put("profile_id", profileId)
-            .toString()
-        val r = http(ip, port, "POST", "/api/companion/gamepad/profile", body, token, readMs = 4000) ?: return false
-        return r.code == 200
     }
 
     /** Tell the PC to revoke this phone. Local wipe is done by the caller either way. */

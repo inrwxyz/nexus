@@ -366,113 +366,6 @@
         </div>
       </section>
 
-      <!-- ═ COMPANION · Gamepad (with inner sub-sections matching Voice · AI & Keys) ═ -->
-      <section id="page-companion-gamepad" class="page-section split">
-        <aside class="side">
-          <div class="kicker">03</div>
-          <h1>Game<br><em>Controller</em></h1>
-          <p>Play racing, shooter, and console PC games from your paired phone with zero-latency UDP input.</p>
-          <div class="gp-subnav" id="gp-subnav" role="tablist" aria-label="Gamepad subsections">
-            <button type="button" class="gp-subtab on" data-gp-tab="overview">
-              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="4"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/></svg>
-              <span>Overview</span>
-            </button>
-            <button type="button" class="gp-subtab" data-gp-tab="profiles">
-              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-              <span>Profile HUD</span>
-            </button>
-            <button type="button" class="gp-subtab" data-gp-tab="tuning">
-              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4"/></svg>
-              <span>Tuning</span>
-            </button>
-          </div>
-        </aside>
-        <div class="main">
-          <div class="sheet gp-subcard on" data-gp-panel="overview">
-            <div class="sheet-label">Phone Game Controller</div>
-            <div class="row gp-master-row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg></div>
-                <div class="row-text"><div class="row-label">Enable Game Controller</div><div class="row-sub">Runs inside Phone Link · Automatically suspended when off or unpaired</div></div>
-              </div>
-              <div class="row-ctrl"><label class="switch"><input type="checkbox" id="toggle-gp-enabled" checked /><span class="slider"></span></label></div>
-            </div>
-            <div class="row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="15" y1="13" x2="15.01" y2="13"/><line x1="18" y1="11" x2="18.01" y2="11"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg></div>
-                <div class="row-text"><div class="row-label" id="gp-conn-title">Ready for Phone Controller</div><div class="row-sub" id="gp-conn-sub">Open Nexus Companion on your phone → tap Gamepad</div></div>
-              </div>
-              <div class="row-ctrl"><button class="btn" id="btn-gp-release" type="button">Release Keys</button></div>
-            </div>
-            <div class="row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>
-                <div class="row-text"><div class="row-label">Input Engine</div><div class="row-sub" id="gp-driver-sub">Hardware ScanCode + Raw Mouse ready (works with zero extra drivers)</div></div>
-              </div>
-            </div>
-            <div class="row row-action" id="gp-overview-profile-row">
-              <div class="row-left"><div class="ico on"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
-                <div class="row-text"><div class="row-label">Active Profile HUD</div><div class="row-sub" id="gp-overview-active">Action / Shooter · Auto-synced with phone</div></div>
-              </div>
-              <div class="row-arrow"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>
-            </div>
-          </div>
-
-          <div class="sheet gp-subcard" data-gp-panel="profiles">
-            <div class="gp-sheet-head">
-              <span class="gp-sheet-kicker">Controller Profiles</span>
-              <span class="gp-sheet-hint" id="gp-sync-hint">Click card to apply on phone</span>
-            </div>
-            <div class="gp-profiles-grid" id="gp-profiles-list">
-              <div class="gp-prof-sub">Loading profiles…</div>
-            </div>
-          </div>
-
-          <div class="sheet gp-subcard" data-gp-panel="tuning">
-            <div class="sheet-label">Layout &amp; Sensitivity</div>
-            <div class="row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></div>
-                <div class="row-text"><div class="row-label">Default Phone Layout</div><div class="row-sub">Initial layout opened on your phone</div></div>
-              </div>
-              <div class="row-ctrl row-ctrl-inline"><div class="seg" data-gp-mode="1"><button type="button" class="sg on" data-v="action">Action HUD</button><button type="button" class="sg" data-v="racing">Racing Wheel</button></div></div>
-            </div>
-            <div class="row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5v14"/></svg></div>
-                <div class="row-text"><div class="row-label">Camera Aim Sensitivity</div><div class="row-sub">Look speed: <span id="gp-aim-val">1.2x</span></div></div>
-              </div>
-              <div class="row-ctrl"><input type="range" class="gp-range" id="gp-aim-slider" min="0.4" max="3.0" step="0.1" value="1.2" /></div>
-            </div>
-            <div class="row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg></div>
-                <div class="row-text"><div class="row-label">Gyro Steering Sensitivity</div><div class="row-sub">Tilt angle speed: <span id="gp-gyro-val">1.3x</span></div></div>
-              </div>
-              <div class="row-ctrl"><input type="range" class="gp-range" id="gp-gyro-slider" min="0.4" max="3.0" step="0.1" value="1.3" /></div>
-            </div>
-            <div class="row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/></svg></div>
-                <div class="row-text"><div class="row-label">Gyro Deadzone</div><div class="row-sub">Ignore small hand shake: <span id="gp-dz-val">8%</span></div></div>
-              </div>
-              <div class="row-ctrl"><input type="range" class="gp-range" id="gp-dz-slider" min="0.02" max="0.25" step="0.01" value="0.08" /></div>
-            </div>
-            <div class="row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
-                <div class="row-text"><div class="row-label">Auto-Detect Running Game</div><div class="row-sub">Automatically switch phone HUD when a matching game window opens (Forza, GTA 5, FIFA, etc.)</div></div>
-              </div>
-              <div class="row-ctrl"><label class="switch"><input type="checkbox" id="toggle-gp-autodetect" checked /><span class="slider"></span></label></div>
-            </div>
-            <div class="row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>
-                <div class="row-text"><div class="row-label">Auto-Sprint at Stick Edge</div><div class="row-sub">Pushing WASD joystick all the way forward automatically holds Shift</div></div>
-              </div>
-              <div class="row-ctrl"><label class="switch"><input type="checkbox" id="toggle-gp-autosprint" checked /><span class="slider"></span></label></div>
-            </div>
-            <div class="row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8v8M6 5v14M18 5v14M22 8v8"/><rect x="10" y="3" width="4" height="18" rx="1"/></svg></div>
-                <div class="row-text"><div class="row-label">Phone Haptics</div><div class="row-sub">Tactile vibration feedback when pressing controller buttons</div></div>
-              </div>
-              <div class="row-ctrl"><label class="switch"><input type="checkbox" id="toggle-gp-haptics" checked /><span class="slider"></span></label></div>
-            </div>
-          </div>
-        </div>
-      </section>
-
       <!-- ═ COMPANION · System ═ -->
       <section id="page-companion-system" class="page-section split">
         <aside class="side"><div class="kicker">04</div><h1>Sys<em>tem</em></h1><p>Turn Phone Link (and Game Controller) on or off completely.</p></aside>
@@ -637,8 +530,8 @@
         </label>
         <label class="setup-card selected">
           <input type="checkbox" class="setup-mod-check" value="companion" checked />
-          <span class="setup-card-title">Phone Link &amp; Gamepad</span>
-          <span class="setup-card-sub">Wireless 120Hz trackpad, clipboard sync, voice relay &amp; game controller</span>
+          <span class="setup-card-title">Phone Link</span>
+          <span class="setup-card-sub">Wireless 120Hz trackpad, clipboard sync, voice relay &amp; PC controls</span>
         </label>
         <label class="setup-card">
           <input type="checkbox" class="setup-mod-check" value="scrcpy" />

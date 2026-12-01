@@ -178,7 +178,6 @@ pub fn start_server(settings_state: Arc<Mutex<AuraSettings>>) {
                             crate::voice::set_listening_allowed(new_settings.module_should_run_now("voice"));
                             crate::modules::circle_search::sync_with_settings(&new_settings, true);
                             crate::modules::scrcpy::sync_with_settings(&new_settings);
-                            crate::gamepad::sync_with_settings(&new_settings);
                             let resp = format!(
                                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: {}\r\nContent-Length: 15\r\n\r\n{{\"status\":\"ok\"}}",
                                 allowed_origin

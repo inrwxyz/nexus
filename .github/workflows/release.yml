@@ -58,10 +58,10 @@ jobs:
             - **Android Companion App:** `NexusCompanion.apk`
 
             ### Highlights:
-            - **100% Pure-Rust Native Screen Mirror**: End-to-end Win32 + Direct3D 11 (`ID3D11VideoProcessor`) + Windows Media Foundation H.264/AAC/Opus decoding and `cpal` WASAPI low-latency audio with auto-rotation, `F11` fullscreen, and live Phone Screen Off / Audio controls (zero external mirror executables or DLLs)
-            - **First-Run 4-Module Chooser & Low-Memory Tray Trim**: Pick enabled modules on first launch (`Voice`, `Circle to Search`, `Phone Link`, `Screen Mirror`) with zero background overhead for unchecked features
-            - **On-Demand Phone Link QR Pairing**: Generates pairing QR codes cleanly on click with full padding + instant sync
-            - **Voice AI Assistant (`Voice -> AI & Keys`)**: Optional smart fallback, DPAPI Multi-API Key Vault, natural talkback synced with Inex Island, and Gamepad Profile HUD
+            - **Native Rust Screen Mirror**: Win32 + Direct3D 11 (`ID3D11VideoProcessor`) + Windows Media Foundation H.264/AAC/Opus decoding and `cpal` WASAPI audio with auto-rotation, `F11` fullscreen, and live Phone Screen Off / Audio controls
+            - **Uniform 4-Module Sidebar & First-Run Chooser**: Equal-sized 4-module cards (`Voice`, `Circle to Search`, `Phone Link`, `Screen Mirror`) across desktop and setup modal with low-memory tray residency
+            - **Streamlined Phone Link & Companion App**: Removed legacy Gamepad / Game Mode across PC and Android (`NexusCompanion`) with clean backward compatibility for existing settings files
+            - **Improved Dark-Surface OCR Merging**: Adaptive dark contrast normalization and quality-based overlap box replacement for Circle to Search
             - *Notice:* Speech-to-text uses Google's unofficial Chromium v2 speech endpoint (see README for details & privacy notice).
           releaseDraft: false
           prerelease: false

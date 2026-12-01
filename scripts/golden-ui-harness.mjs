@@ -74,7 +74,6 @@ function installTauriMock() {
         search: { enabled: true },
         companion: { enabled: true },
         scrcpy: { enabled: true },
-        gamepad: { enabled: true },
       },
       circle_search: {
         on_screen_trigger: false,
@@ -93,15 +92,6 @@ function installTauriMock() {
         paired_device: 'RMX5070',
         auth_token: 'mock-token-123456',
         pairing_code: null,
-      },
-      gamepad: {
-        default_mode: 'action',
-        aim_sensitivity: 1.2,
-        gyro_sensitivity: 1.3,
-        gyro_deadzone: 0.08,
-        auto_sprint: true,
-        haptics: true,
-        auto_detect: true,
       },
       ai: {
         enabled: false,
@@ -137,17 +127,6 @@ function installTauriMock() {
               return {
                 paired: false,
                 qr_svg: '<svg viewBox="0 0 29 29" xmlns="http://www.w3.org/2000/svg"><rect width="29" height="29" fill="#ffffff"/><rect x="4" y="4" width="7" height="7" fill="#000000"/><rect x="18" y="4" width="7" height="7" fill="#000000"/><rect x="4" y="18" width="7" height="7" fill="#000000"/></svg>',
-              };
-            case 'get_gamepad_status':
-              return { enabled: true, connected: false, held_keys_count: 0, total_packets: 0, vigem_installed: false };
-            case 'get_gamepad_profiles':
-              return {
-                active_profile_id: 'preset_action',
-                profiles: [
-                  { id: 'preset_action', name: 'Action / Shooter', category: 'action', items: [1, 2, 3] },
-                  { id: 'preset_racing', name: 'Racing Wheel', category: 'racing', gyro: true, items: [1, 2] },
-                  { id: 'preset_xbox', name: 'Console Classic', category: 'console', items: [1, 2, 3, 4] },
-                ],
               };
             case 'sc_load_prefs':
               return { res: '1080', bitrate: '8', fps: '60', audioBuf: '120', audioCodec: 'auto' };
@@ -222,7 +201,16 @@ async function run() {
     await page.goto(`${baseUrl}/settings.html`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(350);
 
-    // 1. Voice Home
+    // 1. Voice Home (verify uniform 4-section sidebar box heights)
+    const modBoxesUniform = await page.evaluate(() => {
+      const boxes = Array.from(document.querySelectorAll('#modules .mod')).map(el => {
+        const r = el.getBoundingClientRect();
+        return { w: Math.round(r.width), h: Math.round(r.height) };
+      });
+      if (boxes.length !== 4) return false;
+      return boxes.every(b => b.w === boxes[0].w && b.h === boxes[0].h);
+    });
+    if (!modBoxesUniform) throw new Error('Expected all 4 sidebar module boxes to have identical dimensions');
     results.push(comparePng('01_voice_home.png', await page.screenshot()));
 
     // 2. Circle to Search
@@ -257,12 +245,12 @@ async function run() {
     if (!qrBoundsOk) throw new Error('Generated QR SVG clipped or missing padding inside #comp-qr');
     await page.click('#btn-comp-hide-qr');
 
-    // 4. Phone Link -> Gamepad subsection -> Profile HUD
-    await page.click('#subnav .tab[data-tab="gamepad"]');
+    // 4. Phone Link -> Features subsection (no Gamepad tab)
+    const hasGamepadTab = (await page.locator('#subnav .tab[data-tab="gamepad"]').count()) > 0;
+    if (hasGamepadTab) throw new Error('Gamepad tab should be removed from Phone Link');
+    await page.click('#subnav .tab[data-tab="features"]');
     await page.waitForTimeout(200);
-    await page.click('#gp-subnav .gp-subtab[data-gp-tab="profiles"]');
-    await page.waitForTimeout(250);
-    results.push(comparePng('04_phone_link_gamepad.png', await page.screenshot()));
+    results.push(comparePng('04_phone_link_features.png', await page.screenshot()));
 
     // 5. Screen Mirror (Connect)
     await page.click('.mod[data-module="scrcpy"]');
@@ -281,6 +269,14 @@ async function run() {
     if (!modalVisible) throw new Error('Expected First-Run 4-Module Chooser modal to be visible');
     const cardCount = await setupPage.locator('#setup-modal .setup-card').count();
     if (cardCount !== 4) throw new Error(`Expected 4 module setup cards, found ${cardCount}`);
+    const setupCardsUniform = await setupPage.evaluate(() => {
+      const cards = Array.from(document.querySelectorAll('#setup-modal .setup-card')).map(el => {
+        const r = el.getBoundingClientRect();
+        return { w: Math.round(r.width), h: Math.round(r.height) };
+      });
+      return cards.length === 4 && cards.every(c => Math.abs(c.h - cards[0].h) <= 1 && Math.abs(c.w - cards[0].w) <= 1);
+    });
+    if (!setupCardsUniform) throw new Error('Expected all 4 setup-modal cards to have identical dimensions');
 
     if (captureMode) {
       console.log(`Captured ${results.length} views from ${targetSubdir}/ -> ${goldenDir}`);

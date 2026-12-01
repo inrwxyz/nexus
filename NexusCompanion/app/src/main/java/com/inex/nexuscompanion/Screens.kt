@@ -102,7 +102,6 @@ fun App(store: Store, net: Net) {
     var padOn by remember { mutableStateOf(false) }
     var offline by remember { mutableStateOf(false) }
     var padLocked by remember { mutableStateOf(false) }
-    var confirmGamepadOpen by remember { mutableStateOf(false) }
     var mac by remember { mutableStateOf(store.mac) }
 
     DisposableEffect(net) {
@@ -126,11 +125,11 @@ fun App(store: Store, net: Net) {
         }
     }
 
-    val fullLock = (padLocked && tab == 0) || tab == 4
+    val fullLock = padLocked && tab == 0
     Column(
         Modifier
             .fillMaxSize()
-            .background(if (paired && (tab == 0 || tab == 4)) Color.Black else cs.background)
+            .background(if (paired && tab == 0) Color.Black else cs.background)
             .systemBarsPadding()
             .imePadding()
     ) {
@@ -173,32 +172,11 @@ fun App(store: Store, net: Net) {
                     0 -> TrackpadScreen(net, speed, padOn, padLocked, store.autoKeyboard, { padLocked = it }) { padOn = !padOn }
                     1 -> CommandScreen(net) { reachable -> offline = !reachable }
                     2 -> ControlScreen(net, store, offline) { offline = it }
-                    4 -> GameControllerScreen(store, net) { tab = 0 }
                     else -> SettingsScreen(store, net, speed, { speed = it; store.speed = it }) { paired = false }
                 }
             }
-            if (!fullLock) TabBar(tab) { nextTab ->
-                if (nextTab == 4 && tab != 4) confirmGamepadOpen = true
-                else tab = nextTab
-            }
+            if (!fullLock) TabBar(tab) { nextTab -> tab = nextTab }
         }
-    }
-
-    if (confirmGamepadOpen) {
-        AlertDialog(
-            onDismissRequest = { confirmGamepadOpen = false },
-            title = { Text("Open Gamepad?") },
-            text = { Text("Switch to full-screen landscape controller HUD for PC gaming?") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmGamepadOpen = false
-                    tab = 4
-                }) { Text("Open") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmGamepadOpen = false }) { Text("Cancel") }
-            },
-        )
     }
 }
 
@@ -226,7 +204,6 @@ private fun TabBar(selected: Int, onSelect: (Int) -> Unit) {
     val tabs = listOf(
         0 to "Trackpad",
         1 to "Command",
-        4 to "Gamepad",
         2 to "Control",
         3 to "Settings",
     )
