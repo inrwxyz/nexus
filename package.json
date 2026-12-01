@@ -6,9 +6,9 @@
   "main": "ui/settings.html",
   "scripts": {
     "tauri": "tauri",
-    "dev": "cargo tauri dev",
+    "dev": "tauri dev",
     "dev:vite": "node scripts/build-styles.mjs && vite",
-    "build": "cargo tauri build",
+    "build": "tauri build",
     "build:frontend": "node scripts/build-styles.mjs && vite build",
     "build:styles": "node scripts/build-styles.mjs",
     "typecheck": "tsc --noEmit",
@@ -20,6 +20,7 @@
   "author": "inrwxyz",
   "license": "GPL-3.0",
   "devDependencies": {
+    "@tauri-apps/cli": "2.12.4",
     "@types/node": "^26.6.11",
     "@types/pngjs": "^6.0.5",
     "pixelmatch": "^8.0.0",

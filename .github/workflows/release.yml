@@ -13,19 +13,19 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: Install frontend dependencies
         run: npm ci
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -39,6 +39,25 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            mirror-engine
+            src-tauri
+
+      - name: TypeScript Check, Unit Tests & Rust Verification
+        run: |
+          npm run typecheck
+          npm test
+          npm run build:frontend
+          cargo clippy --manifest-path mirror-engine/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path mirror-engine/Cargo.toml
+          cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build Tauri Application
         uses: tauri-apps/tauri-action@v0
@@ -48,6 +67,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           NEXUS_STT_KEY: ${{ secrets.NEXUS_STT_KEY }}
         with:
+          retryAttempts: 2
           tagName: v__VERSION__
           releaseName: 'Nexus v__VERSION__'
           releaseBody: |
