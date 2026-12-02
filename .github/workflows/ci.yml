@@ -31,7 +31,18 @@ jobs:
             src-tauri
 
       - name: Install frontend dependencies
-        run: npm ci
+        shell: pwsh
+        run: |
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            npm ci --no-audit --no-fund --prefer-offline --fetch-timeout=30000 --fetch-retries=3 --fetch-retry-mintimeout=2000 --fetch-retry-maxtimeout=15000
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            if ($attempt -lt 3) {
+              Write-Warning "npm ci attempt $attempt failed; retrying in 5s..."
+              if (Test-Path node_modules) { Remove-Item -Recurse -Force node_modules }
+              Start-Sleep -Seconds 5
+            }
+          }
+          exit 1
 
       - name: TypeScript Strict Check
         run: npm run typecheck
