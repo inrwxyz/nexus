@@ -4,7 +4,6 @@ import { invoke, listen } from '../../core/tauri.js';
 import { showToast } from '../../core/toast.js';
 import { cleanOptionLabel } from '../../core/navigation.js';
 import { saveSettings } from '../../core/settings-store.js';
-import { initVoiceAiFeature } from './ai.js';
 
 interface VoiceEventPayload {
   type?: string;
@@ -212,5 +211,4 @@ export function initVoiceFeature(): void {
     .catch(() => {});
 
   syncVoiceCapsules();
-  initVoiceAiFeature();
 }

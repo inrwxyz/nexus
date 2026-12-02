@@ -18,12 +18,7 @@ Nexus is a lightweight Windows desktop companion offering ambient voice automati
   - Media controls for Spotify and YouTube via Windows SMTC (play, pause, next, previous).
   - System volume, per-app mixer, screen brightness, screenshot capture, window controls, and app launching.
   - Timed power actions (`Shutdown in 10 minutes`, `Restart in 5 minutes`, `Cancel Shutdown`; default 5s grace timer).
-  - **Optional Voice AI, Multi-Key Vault & Dictation (`Voice -> AI & Keys`)** *(PC-only, off by default)*:
-    - Local voice commands and STT run first; AI activates as fallback for casual chat, failure explanations, screen OCR/open-window context, and smart dictation (`"type ..."` / `"smart type ..."`).
-    - Windows DPAPI-encrypted Multi-API-Key Vault (`Gemini`, `Groq`, `OpenRouter`, `OpenAI`, `Claude`) with key masking and `429`/`503` failover.
-    - Voice Talkback (Google natural speech or Windows OneCore male voices `George`/`Ravi`) synced with Inex Island.
-    - Optional on-demand Local LLM setup (`Ollama` + downloaded model under a separate switch; zero bundled weights) and opt-in PowerShell diagnostics/proposals (destructive commands blocked).
-  - **Speech Recognition & Privacy Notice:** Speech-to-text uses Google's **unofficial/experimental Chromium v2 speech endpoint** (with **no official guarantee or SLA**), and Voice Talkback uses Google TTS when set to Natural. When the Voice module is enabled, audio after wake-word detection is sent to Google's servers for transcription. If you prefer not to transmit voice audio externally, leave Voice disabled or mute the microphone at any time.
+  - **Speech Recognition & Privacy Notice:** Speech-to-text uses Google's **unofficial/experimental Chromium v2 speech endpoint** (with **no official guarantee or SLA**). When the Voice module is enabled, audio after wake-word detection is sent to Google's servers for transcription. If you prefer not to transmit voice audio externally, leave Voice disabled or mute the microphone at any time.
 - **Phone Link (Nexus Companion)**:
   - 120Hz UDP trackpad (starts **Off** by default on launch; lock/unlock mode included) and PC-to-phone audio streaming.
   - Background Phone Clipboard Sync (text, links, and screenshots).
@@ -43,7 +38,6 @@ Nexus is a lightweight Windows desktop companion offering ambient voice automati
 nexus/
 ├── mirror-engine/           # Native Rust ADB client, wireless manager & device mirror stream
 ├── src-tauri/src/           # Rust backend & Tauri v2 modules
-│   ├── ai/                  # Standalone Voice AI, DPAPI key vault, dictation, TTS & guard
 │   ├── executor/            # Command parser, timers, window & media actions
 │   ├── trackpad/            # UDP trackpad & mouse/keyboard injection
 │   ├── pill/                # Ambient floating status pill & Win32 renderer
@@ -55,6 +49,12 @@ nexus/
 ├── styles-parts/            # Base theme & layout CSS modules
 └── ui/                      # Vite 8 + Strict TypeScript desktop settings & overlay UI (ui/js/)
 ```
+
+## Recent Cleanup & Next Release Changes
+
+- **Removed AI & API Keys Module:** Removed `Voice -> AI & Keys` across the entire stack — DPAPI key vault, external LLM chat/providers (`Gemini`, `Groq`, `OpenRouter`, `OpenAI`, `Claude`), local `Ollama` integration, AI dictation, and TTS talkback (`src-tauri/src/ai/`, `ui/js/features/voice/ai.ts`, `voice-ai.css`, plus unused WinRT `Media_Core` / `Media_SpeechSynthesis` features).
+- **Streamlined Voice Command:** Restored the focused 4-tab Voice layout (`Overview`, `Voice`, `Commands`, `System`) with backward-compatible settings deserialization for older `nexus-settings.json` files.
+- **Refreshed Nexus Branding & Companion Icons:** Applied the updated monochrome Nexus logo across desktop UI, window/tray/installer icons, and Android `NexusCompanion` Material You UI.
 
 ## Build
 

@@ -115,139 +115,7 @@
           <div class="sheet-label">Media &amp; sound</div>
           <div class="row"><div class="row-text"><div class="row-label">Play / pause / next / previous</div><div class="row-sub">“play music” · “pause” · “next song” · “previous song”</div></div></div>
           <div class="row"><div class="row-text"><div class="row-label">Volume &amp; mute</div><div class="row-sub">“volume up” · “volume down” · “mute”</div></div></div>
-          <div class="sheet-label">Dictation &amp; AI</div>
-          <div class="row"><div class="row-text"><div class="row-label">Type at cursor</div><div class="row-sub">“type hello” · “smart type email text” · “স্ক্রিনে কী আছে?”</div></div></div>
         </div></div>
-      </section>
-
-      <!-- ═ VOICE · AI & Keys ═ -->
-      <section id="page-voice-ai" class="page-section split">
-        <aside class="side">
-          <div class="kicker">04</div>
-          <h1>AI &amp;<br><em>API Keys</em></h1>
-          <p>Fast local commands stay instant. Pick a sub-section below to configure voice AI, encrypted keys, Ollama, or safety controls.</p>
-          <div class="ai-subnav" id="ai-subnav" role="tablist" aria-label="AI & Keys subsections">
-            <button type="button" class="ai-subtab on" data-ai-tab="assistant">
-              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4 4 0 0 1 4 4v2a4 4 0 0 1-8 0V6a4 4 0 0 1 4-4z"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
-              <span>Assistant &amp; Voice</span>
-            </button>
-            <button type="button" class="ai-subtab" data-ai-tab="keys">
-              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6M15.5 7.5 18 10"/></svg>
-              <span>API Keys Vault</span>
-            </button>
-            <button type="button" class="ai-subtab" data-ai-tab="local">
-              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/></svg>
-              <span>Local LLM</span>
-            </button>
-            <button type="button" class="ai-subtab" data-ai-tab="safety">
-              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-              <span>Terminal &amp; Safety</span>
-            </button>
-            <button type="button" class="ai-subtab" data-ai-tab="chat">
-              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-              <span>Quick Chat &amp; Test</span>
-            </button>
-          </div>
-        </aside>
-        <div class="main">
-          <div class="sheet ai-subcard on" data-ai-panel="assistant">
-            <div class="sheet-label">Voice AI Behavior</div>
-            <div class="row ai-master-row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4 4 0 0 1 4 4v2a4 4 0 0 1-8 0V6a4 4 0 0 1 4-4z"/><path d="M5 20a7 7 0 0 1 14 0"/></svg></div>
-                <div class="row-text"><div class="row-label">Enable Voice AI Assistant</div><div class="row-sub">Activates only as smart fallback after fast local commands &amp; STT</div></div></div>
-              <div class="row-ctrl"><label class="switch"><input type="checkbox" id="toggle-ai-enabled" /><span class="slider"></span></label></div>
-            </div>
-            <div class="row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg></div>
-                <div class="row-text"><div class="row-label">Routing Priority</div><div class="row-sub">Choose Cloud API Keys vs Local LLM priority</div></div></div>
-              <div class="row-ctrl"><div class="seg" id="seg-ai-route"><button type="button" class="sg on" data-v="hybrid">Hybrid</button><button type="button" class="sg" data-v="api_only">API</button><button type="button" class="sg" data-v="local_first">Local 1st</button><button type="button" class="sg" data-v="local_only">Local</button></div></div>
-            </div>
-            <div class="row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg></div>
-                <div class="row-text"><div class="row-label">Voice Talkback &amp; Character</div><div class="row-sub">Natural Google/Siri-grade voice or Windows OneCore male voice</div></div></div>
-              <div class="row-ctrl row-ctrl-inline">
-                <select id="ai-voice-style" class="in" style="width:168px">
-                  <option value="google_natural">Natural (Google/Siri)</option>
-                  <option value="male_george">George (Male · Jarvis)</option>
-                  <option value="male_ravi">Ravi (Male · India)</option>
-                </select>
-                <label class="switch"><input type="checkbox" id="toggle-ai-voice-reply" checked /><span class="slider"></span></label>
-              </div>
-            </div>
-            <div class="row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></div>
-                <div class="row-text"><div class="row-label">Voice Typing at Cursor</div><div class="row-sub">Say “type …” for instant raw dictation or “smart type …” to polish with AI</div></div></div>
-              <div class="row-ctrl"><label class="switch"><input type="checkbox" id="toggle-ai-dictation" checked /><span class="slider"></span></label></div>
-            </div>
-            <div class="row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M8 21h8M12 17v4"/></svg></div>
-                <div class="row-text"><div class="row-label">Screen OCR Awareness</div><div class="row-sub">Read active window, taskbar apps &amp; OCR text offline when you ask about your screen</div></div></div>
-              <div class="row-ctrl"><label class="switch"><input type="checkbox" id="toggle-ai-screen" checked /><span class="slider"></span></label></div>
-            </div>
-          </div>
-
-          <div class="sheet ai-subcard" data-ai-panel="keys">
-            <div class="sheet-label">Multi-API Key Vault (DPAPI Encrypted · Auto-Rotates on 429)</div>
-            <div class="ai-form-grid">
-              <input type="text" id="ai-key-label" class="in in-full" placeholder="Key name (e.g. OpenRouter)" />
-              <select id="ai-key-provider" class="in in-full">
-                <option value="gemini">Gemini</option>
-                <option value="groq">Groq</option>
-                <option value="openrouter">OpenRouter</option>
-                <option value="openai">OpenAI</option>
-                <option value="claude">Claude</option>
-              </select>
-              <input type="text" id="ai-key-model" class="in in-full" placeholder="Model ID" />
-            </div>
-            <div class="ai-form-row2">
-              <input type="password" id="ai-key-secret" class="in in-full" placeholder="Paste API key (encrypted & hidden immediately)" autocomplete="off" />
-              <button type="button" class="btn" id="btn-ai-add-key">Add Key</button>
-            </div>
-            <div id="ai-key-list" class="ai-key-list"></div>
-          </div>
-
-          <div class="sheet ai-subcard" data-ai-panel="local">
-            <div class="sheet-label">Local LLM (On-Demand Download Only · Separate Switch)</div>
-            <div class="row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/></svg></div>
-                <div class="row-text"><div class="row-label">Use Local LLM</div><div class="row-sub" id="ai-local-status">Checking Ollama...</div><div class="row-sub" id="ai-local-models-chip"></div></div></div>
-              <div class="row-ctrl"><label class="switch"><input type="checkbox" id="toggle-ai-local" /><span class="slider"></span></label></div>
-            </div>
-            <div class="ai-form-row2">
-              <input type="text" id="ai-local-model" class="in in-full" list="ai-local-presets" value="llama3.2:3b" placeholder="Model (llama3.2:3b, qwen2.5:3b, phi3:mini)" />
-              <datalist id="ai-local-presets">
-                <option value="llama3.2:3b"></option>
-                <option value="qwen2.5:3b"></option>
-                <option value="gemma2:2b"></option>
-                <option value="phi3:mini"></option>
-              </datalist>
-              <button type="button" class="btn" id="btn-ai-install-local">Setup Ollama</button>
-              <button type="button" class="btn" id="btn-ai-pull-model">Download Model</button>
-            </div>
-            <div class="ai-progress" id="ai-local-progress"></div>
-          </div>
-
-          <div class="sheet ai-subcard" data-ai-panel="safety">
-            <div class="sheet-label">Safety &amp; Opt-In AI Terminal</div>
-            <div class="row">
-              <div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></div>
-                <div class="row-text"><div class="row-label">Allow AI Terminal &amp; Task Diagnostics</div><div class="row-sub">Disabled by default · Read-only system checks run safely · Destructive commands blocked</div></div></div>
-              <div class="row-ctrl"><label class="switch"><input type="checkbox" id="toggle-ai-terminal" /><span class="slider"></span></label></div>
-            </div>
-            <div id="ai-proposal-list" class="ai-prop-list"></div>
-          </div>
-
-          <div class="sheet ai-subcard" data-ai-panel="chat">
-            <div class="sheet-label">Quick Chat &amp; Screen Check</div>
-            <div class="ai-chat-bar">
-              <input type="text" id="ai-chat-input" class="in in-full" placeholder="Ask something, crack a joke, or say 'what is on my screen?'" />
-              <button type="button" class="btn" id="btn-ai-ask">Ask AI</button>
-              <button type="button" class="btn" id="btn-ai-clear-chat">Clear</button>
-            </div>
-            <div class="ai-chat-out" id="ai-chat-out">Ask Nexus AI anything, check screen errors, or chat naturally.</div>
-            <div class="ai-chat-meta" id="ai-chat-meta"></div>
-          </div>
-        </div>
       </section>
 
       <!-- ═ COMPANION · Pairing ═ -->
@@ -520,8 +388,8 @@
       <div class="setup-grid">
         <label class="setup-card selected">
           <input type="checkbox" class="setup-mod-check" value="voice" checked />
-          <span class="setup-card-title">Voice Command &amp; AI</span>
-          <span class="setup-card-sub">Hands-free wake word, dictation, DPAPI keys &amp; local LLM fallback</span>
+          <span class="setup-card-title">Voice Command</span>
+          <span class="setup-card-sub">Hands-free wake word, app launcher, window &amp; media control</span>
         </label>
         <label class="setup-card selected">
           <input type="checkbox" class="setup-mod-check" value="search" checked />

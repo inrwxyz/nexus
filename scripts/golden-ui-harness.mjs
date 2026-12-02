@@ -93,17 +93,6 @@ function installTauriMock() {
         auth_token: 'mock-token-123456',
         pairing_code: null,
       },
-      ai: {
-        enabled: false,
-        voice_reply: true,
-        voice_style: 'google_natural',
-        dictation_enabled: true,
-        screen_context: true,
-        local_llm_enabled: false,
-        local_model: 'llama3.2:3b',
-        routing_mode: 'hybrid',
-        allow_ai_terminal: false,
-      },
     };
 
     window.__TAURI__ = {
@@ -134,11 +123,6 @@ function installTauriMock() {
               return [{ serial: '192.168.1.10:5555', state: 'device', model: 'RMX5070', is_wireless: true }];
             case 'sc_active':
               return false;
-            case 'ai_list_keys':
-            case 'ai_list_proposals':
-              return [];
-            case 'ai_local_status':
-              return { running: false, ollama_installed: false, models: [] };
             default:
               return null;
           }

@@ -36,18 +36,6 @@ export interface CompanionConfig {
   sensitivity: number;
 }
 
-export interface AiConfig {
-  enabled: boolean;
-  voice_reply: boolean;
-  voice_style: string;
-  dictation_enabled: boolean;
-  screen_context: boolean;
-  local_llm_enabled: boolean;
-  local_model: string;
-  routing_mode: string;
-  allow_ai_terminal: boolean;
-}
-
 export interface AuraSettingsPayload {
   setup_completed?: boolean;
   wake_word: string;
@@ -58,7 +46,6 @@ export interface AuraSettingsPayload {
   modules: Record<TopModuleKey, ModuleState>;
   circle_search: CircleSearchConfig;
   companion: CompanionConfig;
-  ai: AiConfig;
 }
 
 export interface UiPrefs {
@@ -90,28 +77,6 @@ export interface SavedWirelessDevice {
   port: number;
   model?: string;
   auto_reconnect?: boolean;
-}
-
-export interface AiKeyInfo {
-  id: string;
-  label: string;
-  provider: string;
-  model: string;
-  masked: string;
-  enabled: boolean;
-  cooldown_secs: number;
-}
-
-export interface AiProposal {
-  id: string;
-  reason: string;
-  command: string;
-}
-
-export interface AiLocalStatus {
-  running: boolean;
-  ollama_installed: boolean;
-  models?: string[];
 }
 
 export interface CircleOverlayInitInfo {

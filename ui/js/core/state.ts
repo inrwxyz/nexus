@@ -1,5 +1,4 @@
 import type {
-  AiConfig,
   CircleSearchConfig,
   CompanionConfig,
   ModuleMeta,
@@ -22,7 +21,6 @@ export const MODULES: Record<TopModuleKey, ModuleMeta> = {
       ['home', 'Overview'],
       ['voice', 'Voice'],
       ['commands', 'Commands'],
-      ['ai', 'AI & Keys'],
       ['system', 'System'],
     ],
   },
@@ -74,19 +72,21 @@ function loadPrefsRaw(): Partial<UiPrefs> & { lastModule?: string } {
   }
 }
 
+export function migrateTabForModule(lastMod: NavModuleKey, rawLastMod: string | undefined, rawLastTab: string | undefined): string {
+  const tab = rawLastTab || 'home';
+  if (rawLastMod === 'gamepad') return 'home';
+  if (lastMod === 'companion' && tab === 'gamepad') return 'pairing';
+  if (lastMod === 'voice' && tab === 'ai') return 'home';
+  return tab;
+}
+
 const rawPrefs = loadPrefsRaw();
 const rawLastMod: string | undefined = rawPrefs.lastModule;
 const migratedLastModule: NavModuleKey =
   rawLastMod === 'settings' || (rawLastMod && rawLastMod in MODULES)
     ? (rawLastMod as NavModuleKey)
     : 'voice';
-const rawLastTab = rawPrefs.lastTab || 'home';
-const migratedLastTab =
-  rawLastMod === 'gamepad'
-    ? 'home'
-    : migratedLastModule === 'companion' && rawLastTab === 'gamepad'
-      ? 'pairing'
-      : rawLastTab;
+const migratedLastTab = migrateTabForModule(migratedLastModule, rawLastMod, rawPrefs.lastTab);
 
 export const prefs: UiPrefs = {
   theme: (rawPrefs.theme as ThemeMode) || DEFAULT_PREFS.theme,
@@ -137,18 +137,6 @@ export const compState: CompanionConfig = {
   sensitivity: 1.2,
 };
 
-export const aiState: AiConfig = {
-  enabled: false,
-  voice_reply: true,
-  voice_style: 'google_natural',
-  dictation_enabled: true,
-  screen_context: true,
-  local_llm_enabled: false,
-  local_model: 'llama3.2:3b',
-  routing_mode: 'hybrid',
-  allow_ai_terminal: false,
-};
-
 export const navState: { curModule: NavModuleKey; curTab: string } = {
   curModule: prefs.lastModule,
   curTab: prefs.lastTab || 'home',
@@ -180,16 +168,6 @@ export function resetUiStateToDefaults(): void {
   compState.inertia_scrolling = true;
   compState.remote_terminal = false;
   compState.sensitivity = 1.2;
-
-  aiState.enabled = false;
-  aiState.voice_reply = true;
-  aiState.voice_style = 'google_natural';
-  aiState.dictation_enabled = true;
-  aiState.screen_context = true;
-  aiState.local_llm_enabled = false;
-  aiState.local_model = 'llama3.2:3b';
-  aiState.routing_mode = 'hybrid';
-  aiState.allow_ai_terminal = false;
 
   prefs.theme = 'dark';
   savePrefs();

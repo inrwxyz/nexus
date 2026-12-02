@@ -25,10 +25,6 @@ class Store(ctx: Context) {
         get() = p.getFloat("speed", 1.0f)
         set(v) { p.edit().putFloat("speed", v).apply() }
 
-    var padOn: Boolean
-        get() = p.getBoolean("pad_on", false)
-        set(v) { p.edit().putBoolean("pad_on", v).apply() }
-
     var mac: String
         get() = p.getString("mac", "") ?: ""
         set(v) { p.edit().putString("mac", v).apply() }

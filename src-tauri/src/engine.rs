@@ -2,7 +2,6 @@ use std::sync::{atomic::Ordering, Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
-use crate::ai;
 use crate::app_launcher::scan_apps;
 use crate::executor::execute_command;
 use crate::island_bridge;
@@ -17,7 +16,6 @@ use crate::MIC_MUTED;
 #[allow(clippy::too_many_arguments)]
 fn dispatch_heard_command(
     raw_cmd: &str,
-    settings_state: &Arc<Mutex<settings::AuraSettings>>,
     vocab: &crate::vocab::Vocab,
     apps: &mut [crate::app_launcher::App],
     aliases: &mut std::collections::HashMap<String, String>,
@@ -27,15 +25,6 @@ fn dispatch_heard_command(
     island_enabled: bool,
     app: &AppHandle,
 ) {
-    let ai_cfg = settings_state.lock().unwrap().ai.clone();
-
-    if let Some(ok) = ai::try_voice_dictation(&ai_cfg, raw_cmd, pill, show_pill, app) {
-        if island_enabled {
-            island_bridge::notify_done(ok);
-        }
-        return;
-    }
-
     let res = execute_command(raw_cmd, vocab, apps, aliases, Some(v));
     if res {
         if island_enabled {
@@ -51,17 +40,6 @@ fn dispatch_heard_command(
                 "status": "Completed"
             }),
         );
-        ai::maybe_speak_fast_ack(&ai_cfg, raw_cmd);
-        return;
-    }
-
-    if ai_cfg.enabled {
-        let ai_ok = ai::handle_voice_fallback(
-            &ai_cfg, raw_cmd, vocab, apps, aliases, Some(v), pill, show_pill, island_enabled, app,
-        );
-        if island_enabled {
-            island_bridge::notify_done(ai_ok);
-        }
         return;
     }
 
@@ -191,7 +169,6 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
 
                                     dispatch_heard_command(
                                         next_cmd,
-                                        &settings_state,
                                         &vocab,
                                         &mut apps,
                                         &mut aliases,
@@ -231,7 +208,6 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
 
                             dispatch_heard_command(
                                 &cmd,
-                                &settings_state,
                                 &vocab,
                                 &mut apps,
                                 &mut aliases,

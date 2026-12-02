@@ -15,7 +15,10 @@ Nexus_*_x64*
 
 # Android build targets & caches
 .gradle/
+.cxx/
+*.iml
 NexusCompanion/.gradle/
+NexusCompanion/.cxx/
 NexusCompanion/build/
 NexusCompanion/app/build/
 NexusCompanion/local.properties
@@ -35,11 +38,9 @@ yarn-error.log*
 *.pem
 *.sig
 *.vault
-ai-keys.vault
 *.keystore
 *.jks
 nexus-settings.json
-gamepad-profiles*.json
 *.log
 *.tmp
 *.bak
@@ -67,6 +68,7 @@ $RECYCLE.BIN/
 # IDEs & Editors
 .vscode/
 .idea/
+.gemini/
 *.swp
 *.swo
 .DS_Store

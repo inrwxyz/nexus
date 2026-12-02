@@ -186,11 +186,6 @@ pub fn notify_wake() {
     send_island_event("wake", Some("Listening..."));
 }
 
-/// Switches Inex Island to its animated voice wave bars while AI TTS is speaking.
-pub fn notify_speaking() {
-    send_island_event("wake", Some("Speaking"));
-}
-
 pub fn notify_thinking(command: Option<&str>) {
     send_island_event("thinking", command);
 }

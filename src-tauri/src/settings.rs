@@ -152,8 +152,6 @@ pub struct AuraSettings {
     pub circle_search: CircleSearchConfig,
     #[serde(default)]
     pub companion: CompanionConfig,
-    #[serde(default)]
-    pub ai: crate::ai::AiConfig,
 }
 
 impl AuraSettings {
@@ -207,7 +205,6 @@ impl AuraSettings {
         if self.companion.sensitivity <= 0.1 || self.companion.sensitivity > 5.0 {
             self.companion.sensitivity = default_sensitivity();
         }
-        self.ai.normalize();
     }
 
     /// Preserves backend-owned companion pairing state when settings are saved from the UI or HTTP API.
@@ -230,7 +227,6 @@ impl Default for AuraSettings {
             modules: default_modules(),
             circle_search: CircleSearchConfig::default(),
             companion: CompanionConfig::default(),
-            ai: crate::ai::AiConfig::default(),
         }
     }
 }
@@ -448,7 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_settings_with_removed_gamepad_fields_deserialize_and_normalize() {
+    fn legacy_settings_with_removed_ai_and_gamepad_fields_deserialize_and_normalize() {
         let legacy_json = r#"{
             "setup_completed": true,
             "wake_word": "hey google",
@@ -462,6 +458,17 @@ mod tests {
                 "companion": { "enabled": true },
                 "scrcpy": { "enabled": false },
                 "gamepad": { "enabled": true }
+            },
+            "ai": {
+                "enabled": true,
+                "voice_reply": true,
+                "voice_style": "google_natural",
+                "dictation_enabled": true,
+                "screen_context": true,
+                "local_llm_enabled": true,
+                "local_model": "llama3.2:3b",
+                "routing_mode": "hybrid",
+                "allow_ai_terminal": false
             },
             "gamepad": {
                 "default_mode": "racing",
@@ -477,6 +484,7 @@ mod tests {
             serde_json::from_str(legacy_json).expect("legacy settings JSON must deserialize");
         parsed.normalize();
         assert!(!parsed.modules.contains_key("gamepad"));
+        assert!(!parsed.modules.contains_key("ai"));
         assert_eq!(parsed.modules.len(), 4);
         assert!(parsed.module_enabled("voice"));
         assert!(parsed.module_enabled("companion"));

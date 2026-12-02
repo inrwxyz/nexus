@@ -5,7 +5,6 @@ import { invoke } from './tauri.js';
 import { showToast } from './toast.js';
 import {
   TOP_MOD_KEYS,
-  aiState,
   compState,
   csState,
   modState,
@@ -50,10 +49,6 @@ function applyLoadedSettings(data: Partial<AuraSettingsPayload> | null | undefin
   if (data.companion && typeof data.companion === 'object') {
     Object.assign(compState, data.companion);
     compState.paired = Boolean(data.companion.auth_token || data.companion.paired_device);
-  }
-
-  if (data.ai && typeof data.ai === 'object') {
-    Object.assign(aiState, data.ai);
   }
 }
 
@@ -104,17 +99,6 @@ export async function saveSettings(toastMsg?: string): Promise<void> {
       // Backend owns companion pairing secrets; never push stale/null tokens from UI.
       auth_token: null,
       pairing_code: null,
-    },
-    ai: {
-      enabled: Boolean(aiState.enabled),
-      voice_reply: aiState.voice_reply !== false,
-      voice_style: String(aiState.voice_style || 'google_natural'),
-      dictation_enabled: aiState.dictation_enabled !== false,
-      screen_context: aiState.screen_context !== false,
-      local_llm_enabled: Boolean(aiState.local_llm_enabled),
-      local_model: String(aiState.local_model || 'llama3.2:3b'),
-      routing_mode: String(aiState.routing_mode || 'hybrid'),
-      allow_ai_terminal: Boolean(aiState.allow_ai_terminal),
     },
   };
 

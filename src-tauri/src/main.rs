@@ -1,6 +1,5 @@
 #![windows_subsystem = "windows"]
 
-pub mod ai;
 pub mod app_launcher;
 pub mod audio_native;
 pub mod audio_switch;
@@ -183,10 +182,6 @@ fn save_settings(
     settings::save_settings(&mut normalized);
 
     *state.lock().unwrap() = normalized.clone();
-    if !normalized.ai.enabled {
-        ai::clear_conversation();
-        ai::tts::stop();
-    }
     voice::set_listening_allowed(normalized.module_should_run_now("voice"));
     modules::circle_search::sync_with_settings(&normalized, true);
     modules::scrcpy::sync_with_settings(&normalized);
@@ -425,21 +420,7 @@ fn main() {
             modules::scrcpy::sc_qr_start,
             modules::scrcpy::sc_qr_status,
             modules::scrcpy::sc_qr_cancel,
-            modules::scrcpy::sc_kill_adb,
-            ai::commands::ai_list_keys,
-            ai::commands::ai_add_key,
-            ai::commands::ai_remove_key,
-            ai::commands::ai_set_key_enabled,
-            ai::commands::ai_update_key_model,
-            ai::commands::ai_test_key,
-            ai::commands::ai_local_status,
-            ai::commands::ai_install_local_llm,
-            ai::commands::ai_pull_local_model,
-            ai::commands::ai_ask_text,
-            ai::commands::ai_clear_chat,
-            ai::commands::ai_list_proposals,
-            ai::commands::ai_approve_proposal,
-            ai::commands::ai_dismiss_proposal
+            modules::scrcpy::sc_kill_adb
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

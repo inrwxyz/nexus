@@ -1,7 +1,10 @@
 package com.inex.nexuscompanion
 
 import android.Manifest
+import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -9,16 +12,22 @@ import android.os.Build
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.widget.Toast
-import androidx.core.content.ContextCompat
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,32 +41,28 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,45 +75,70 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @Composable
 internal fun Modifier.plainClick(onClick: () -> Unit): Modifier =
     clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private enum class NavTab(val label: String, val badge: BadgeKind) {
+    Trackpad("Touchpad", BadgeKind.Pad),
+    Command("Command", BadgeKind.Term),
+    Control("Control", BadgeKind.Tune),
+    Settings("Settings", BadgeKind.Cog),
+}
+
 @Composable
 fun App(store: Store, net: Net) {
-    val cs = MaterialTheme.colorScheme
+    val nx = LocalNexusColors.current
+    val ctx = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
+
     var paired by remember { mutableStateOf(store.isPaired) }
-    var tab by remember { mutableIntStateOf(0) }
+    var activeTab by remember { mutableStateOf(NavTab.Trackpad) }
     var speed by remember { mutableFloatStateOf(store.speed) }
     var padOn by remember { mutableStateOf(false) }
     var offline by remember { mutableStateOf(false) }
     var padLocked by remember { mutableStateOf(false) }
     var mac by remember { mutableStateOf(store.mac) }
+    var pcName by remember { mutableStateOf(store.pcName) }
+    var drawerOpen by remember { mutableStateOf(false) }
 
     DisposableEffect(net) {
         net.onUnauthorized = {
             store.clearPairing()
             paired = false
             padLocked = false
+            drawerOpen = false
         }
         onDispose { net.onUnauthorized = null }
     }
@@ -118,143 +148,208 @@ fun App(store: Store, net: Net) {
             net.configure(store.ip, store.port, store.token, store.udpPort)
             offline = net.status() == PcState.Offline
             if (net.lastMac.isNotEmpty()) { store.mac = net.lastMac; mac = net.lastMac }
-            if (net.lastPcName.isNotEmpty()) { store.pcName = net.lastPcName }
+            if (net.lastPcName.isNotEmpty()) { store.pcName = net.lastPcName; pcName = net.lastPcName }
         } else {
             net.clear()
-            tab = 0
+            activeTab = NavTab.Trackpad
+            drawerOpen = false
         }
     }
 
-    val fullLock = padLocked && tab == 0
-    Column(
+    val darkBars = nx.dark
+    SideEffect {
+        val act = ctx.findActivity() ?: return@SideEffect
+        val c = WindowCompat.getInsetsController(act.window, view)
+        c.isAppearanceLightStatusBars = !darkBars
+        c.isAppearanceLightNavigationBars = !darkBars
+    }
+
+    BackHandler(enabled = drawerOpen) { drawerOpen = false }
+
+    Box(
         Modifier
             .fillMaxSize()
-            .background(if (paired && tab == 0) Color.Black else cs.background)
+            .background(nx.bg)
             .systemBarsPadding()
             .imePadding()
     ) {
         if (!paired) {
-            PairScreen(store, net) { paired = true; mac = store.mac }
+            PairScreen(store, net) {
+                paired = true
+                mac = store.mac
+                pcName = store.pcName
+            }
         } else {
-            if (!fullLock) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Image(painterResource(R.drawable.ic_nexus_logo), "Nexus", Modifier.size(28.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        "Nexus", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium,
-                        color = if (tab == 0) Color.White else cs.onBackground,
+            Box(Modifier.fillMaxSize()) {
+                when (activeTab) {
+                    NavTab.Trackpad -> TrackpadScreen(
+                        net = net,
+                        speed = speed,
+                        enabled = padOn,
+                        locked = padLocked,
+                        autoKeyboard = store.autoKeyboard,
+                        onOpenDrawer = { drawerOpen = true },
+                        onLockedChange = { padLocked = it },
+                        onToggle = { padOn = !padOn },
                     )
-                    Spacer(Modifier.weight(1f))
-                    if (offline) {
-                        if (mac.isNotEmpty()) {
-                            PowerOnButton {
-                                scope.launch {
-                                    net.wake(mac, store.ip)
-                                    delay(10_000)
-                                    offline = net.status() == PcState.Offline
+                    NavTab.Command -> CommandScreen(
+                        net = net,
+                        offline = offline,
+                        hasMac = mac.isNotEmpty(),
+                        onOpenDrawer = { drawerOpen = true },
+                        onWake = {
+                            scope.launch {
+                                net.wake(mac, store.ip)
+                                delay(10_000)
+                                offline = net.status() == PcState.Offline
+                            }
+                        },
+                        onReach = { reachable -> offline = !reachable },
+                    )
+                    NavTab.Control -> ControlScreen(
+                        net = net,
+                        store = store,
+                        offline = offline,
+                        onOpenDrawer = { drawerOpen = true },
+                        onOfflineChange = { offline = it },
+                    )
+                    NavTab.Settings -> SettingsScreen(
+                        store = store,
+                        net = net,
+                        speed = speed,
+                        onOpenDrawer = { drawerOpen = true },
+                        onSpeed = { speed = it; store.speed = it },
+                        onUnpaired = { paired = false },
+                    )
+                }
+
+                // Google Gemini style seamless full-screen menu overlay
+                AnimatedVisibility(
+                    visible = drawerOpen,
+                    enter = fadeIn(tween(180)) + slideInVertically(tween(200, easing = FastOutSlowInEasing)) { 18 },
+                    exit = fadeOut(tween(150)),
+                ) {
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .background(nx.bg)
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                            .padding(horizontal = 14.dp),
+                    ) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 6.dp, end = 0.dp, top = 14.dp, bottom = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            GradientBadge(BadgeKind.Pc, size = 36.dp)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    pcName.ifEmpty { "Windows PC" },
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = nx.tx,
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(if (offline) nx.danger else nx.greenDot)
+                                    )
+                                    Text(
+                                        if (offline) "Offline" else "Connected",
+                                        fontSize = 12.5.sp,
+                                        color = nx.tx2,
+                                    )
                                 }
                             }
-                        } else {
                             Box(
-                                Modifier.clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainerHigh)
-                                    .plainClick { scope.launch { offline = net.status() == PcState.Offline } }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                            ) { Text("PC Offline", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant) }
+                                Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .plainClick { drawerOpen = false },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                StrokeIcon(StrokeKind.Close, nx.tx, size = 22.dp)
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            NavTab.entries.forEach { tabItem ->
+                                val selected = tabItem == activeTab
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .clip(CircleShape)
+                                        .background(if (selected) nx.acc.copy(alpha = 0.16f) else Color.Transparent)
+                                        .plainClick {
+                                            drawerOpen = false
+                                            activeTab = tabItem
+                                        }
+                                        .padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    GradientBadge(tabItem.badge, size = 30.dp)
+                                    Text(
+                                        tabItem.label,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = nx.tx,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (tab) {
-                    0 -> TrackpadScreen(net, speed, padOn, padLocked, store.autoKeyboard, { padLocked = it }) { padOn = !padOn }
-                    1 -> CommandScreen(net) { reachable -> offline = !reachable }
-                    2 -> ControlScreen(net, store, offline) { offline = it }
-                    else -> SettingsScreen(store, net, speed, { speed = it; store.speed = it }) { paired = false }
-                }
-            }
-            if (!fullLock) TabBar(tab) { nextTab -> tab = nextTab }
         }
     }
 }
 
 @Composable
-private fun PowerOnButton(onClick: () -> Unit) {
-    val glow by rememberInfiniteTransition(label = "glow").animateFloat(
-        initialValue = 0.25f, targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(tween(1400), RepeatMode.Reverse), label = "a",
-    )
-    val shape = RoundedCornerShape(20.dp)
-    Box(
-        Modifier
-            .shadow(14.dp, shape, ambientColor = Color.White.copy(alpha = glow), spotColor = Color.White.copy(alpha = glow))
-            .clip(shape)
-            .background(Color(0xFF111111))
-            .border(1.dp, Color.White.copy(alpha = glow), shape)
-            .plainClick(onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-    ) { Text("⚡ Wake PC", style = MaterialTheme.typography.labelMedium, color = Color.White) }
-}
-
-@Composable
-private fun TabBar(selected: Int, onSelect: (Int) -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    val tabs = listOf(
-        0 to "Trackpad",
-        1 to "Command",
-        2 to "Control",
-        3 to "Settings",
-    )
-    val pillShape = CircleShape
-    Box(
+private fun ScreenTopBar(
+    title: String,
+    onOpenDrawer: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val nx = LocalNexusColors.current
+    Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 8.dp)
-            .clip(pillShape)
-            .border(1.dp, cs.outline.copy(alpha = 0.35f), pillShape)
-            .background(cs.surfaceContainerLow)
-            .padding(3.dp),
+            .padding(start = 8.dp, end = 12.dp, top = 14.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        Box(
+            Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .plainClick(onOpenDrawer),
+            contentAlignment = Alignment.Center,
         ) {
-            tabs.forEach { (tabIdx, label) ->
-                val on = tabIdx == selected
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(38.dp)
-                        .clip(pillShape)
-                        .then(
-                            if (on) {
-                                Modifier
-                                    .border(1.dp, cs.outline.copy(alpha = 0.55f), pillShape)
-                                    .background(cs.surfaceContainerHigh)
-                            } else {
-                                Modifier.background(Color.Transparent)
-                            }
-                        )
-                        .plainClick { onSelect(tabIdx) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (on) cs.onSurface else cs.onSurfaceVariant,
-                    )
-                }
-            }
+            StrokeIcon(StrokeKind.Menu, nx.tx, size = 22.dp)
         }
+        Spacer(Modifier.width(6.dp))
+        Text(
+            title,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Medium,
+            color = nx.tx,
+            modifier = Modifier.weight(1f),
+        )
+        trailing?.invoke()
     }
 }
 
 @Composable
 fun PairScreen(store: Store, net: Net, onDone: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
+    val nx = LocalNexusColors.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -305,28 +400,49 @@ fun PairScreen(store: Store, net: Net, onDone: () -> Unit) {
     }
 
     Column(
-        Modifier.fillMaxSize().padding(32.dp),
+        Modifier
+            .fillMaxSize()
+            .background(nx.bg)
+            .padding(30.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Image(painterResource(R.drawable.ic_nexus_logo), "Nexus", Modifier.size(72.dp))
-        Spacer(Modifier.height(16.dp))
-        Text("Nexus", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Light, color = cs.onBackground)
+        GradientBadge(BadgeKind.Qr, size = 38.dp)
+        Spacer(Modifier.height(14.dp))
+        Text(
+            "Connect to PC",
+            fontSize = 30.sp,
+            fontWeight = FontWeight.Light,
+            color = nx.tx,
+        )
         Spacer(Modifier.height(8.dp))
         Text(
-            "On your PC open Nexus, Phone Link, and scan the QR code.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = cs.onSurfaceVariant,
+            "On your PC open Nexus → Phone Link, then scan the QR code.",
+            fontSize = 14.sp,
+            color = nx.tx2,
         )
-        Spacer(Modifier.height(40.dp))
-        Button(
-            onClick = { scan() },
-            enabled = !busy,
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth().height(58.dp),
-        ) { Text(if (busy) "Connecting" else "Scan PC QR Code") }
+        Spacer(Modifier.height(26.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .clip(CircleShape)
+                .background(if (busy) nx.pri.copy(alpha = 0.7f) else nx.pri)
+                .plainClick { if (!busy) scan() },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            StrokeIcon(StrokeKind.Qr, nx.onp, size = 20.dp)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                if (busy) "Connecting…" else "Scan PC QR Code",
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = nx.onp,
+            )
+        }
         err?.let {
             Spacer(Modifier.height(14.dp))
-            Text(it, color = cs.error, style = MaterialTheme.typography.bodySmall)
+            Text(it, color = nx.danger, fontSize = 12.5.sp)
         }
     }
 }
@@ -350,166 +466,74 @@ private fun suggest(q: String): List<Cmd> {
     val s = q.trim().lowercase()
     if (s.isEmpty()) return emptyList()
     return BUILT_IN.filter { c ->
-        c.text.lowercase().startsWith(s) ||
+        c.text.lowercase().contains(s) ||
             "${c.text} ${c.tags}".lowercase().split(' ', '%').any { it.startsWith(s) }
-    }.filter { !it.text.equals(q.trim(), ignoreCase = true) }.take(6)
+    }.filter { !it.text.equals(q.trim(), ignoreCase = true) }.take(5)
 }
 
 @Composable
-private fun AudioSwitcher(net: Net) {
-    val cs = MaterialTheme.colorScheme
-    val scope = rememberCoroutineScope()
-    var devs by remember { mutableStateOf<List<AudioDev>>(emptyList()) }
-    var expanded by remember { mutableStateOf(false) }
+private fun MicPulseButton(onClick: () -> Unit) {
+    val nx = LocalNexusColors.current
+    val anim = rememberInfiniteTransition(label = "micPulse")
+    val ringScale by anim.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "scale",
+    )
+    val ringAlpha by anim.animateFloat(
+        initialValue = 0.50f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "alpha",
+    )
 
-    LaunchedEffect(Unit) {
-        devs = net.audioDevices() ?: emptyList()
-    }
-
-    val currentDev = devs.firstOrNull { it.isDefault } ?: devs.firstOrNull()
-
-    Box(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(cs.surfaceContainerHigh)
-                .plainClick { expanded = !expanded }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val icon = if (currentDev?.kind == "headphones") "🎧" else "🔊"
-            Text(icon, fontSize = 20.sp)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    currentDev?.name ?: if (devs.isEmpty()) "Loading devices..." else "Select Device",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cs.onSurface,
-                    maxLines = 1,
-                )
-                Text(
-                    if (devs.size > 1) "Tap to change output (${devs.size} devices)" else "Default audio playback device",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = cs.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(if (expanded) "▲" else "▼", fontSize = 12.sp, color = cs.onSurfaceVariant)
-        }
-
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.background(cs.surfaceContainerHigh).clip(RoundedCornerShape(14.dp))
-        ) {
-            devs.forEach { dev ->
-                val isCurrent = dev.isDefault
-                DropdownMenuItem(
-                    text = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (dev.kind == "headphones") "🎧" else "🔊", fontSize = 16.sp)
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                dev.name,
-                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isCurrent) cs.primary else cs.onSurface,
-                            )
-                            if (isCurrent) {
-                                Spacer(Modifier.width(8.dp))
-                                Text("✓", color = cs.primary, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    },
-                    onClick = {
-                        expanded = false
-                        if (!isCurrent) {
-                            scope.launch {
-                                if (net.audioSwitch(dev.id)) {
-                                    devs = devs.map { it.copy(isDefault = it.id == dev.id) }
-                                }
-                            }
-                        }
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun GoogleStyleMicButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme
     Box(
-        modifier
-            .size(92.dp)
-            .shadow(10.dp, CircleShape, ambientColor = Color(0xFF4285F4).copy(alpha = 0.25f), spotColor = Color(0xFF4285F4).copy(alpha = 0.25f))
-            .clip(CircleShape)
-            .background(cs.surfaceContainerHigh)
-            .border(1.dp, cs.outlineVariant.copy(alpha = 0.65f), CircleShape)
-            .plainClick(onClick),
+        Modifier
+            .size(116.dp)
+            .padding(8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(40.dp)) {
-            val w = size.width
-            val h = size.height
-            val cx = w / 2f
-            val sw = w * 0.095f
-
-            // Capsule head (Google Blue)
-            val capW = w * 0.27f
-            val capH = h * 0.44f
-            drawRoundRect(
-                color = Color(0xFF4285F4),
-                topLeft = Offset(cx - capW / 2f, h * 0.13f),
-                size = Size(capW, capH),
-                cornerRadius = CornerRadius(capW / 2f, capW / 2f),
+        Canvas(
+            Modifier
+                .size(84.dp)
+                .graphicsLayer {
+                    scaleX = ringScale
+                    scaleY = ringScale
+                }
+        ) {
+            drawCircle(
+                color = Color(0xFF4285F4).copy(alpha = ringAlpha),
+                style = Stroke(width = 2.dp.toPx()),
             )
-
-            // Circular U-cradle (Yellow left + Red bottom-right)
-            val arcR = w * 0.245f
-            val arcTop = h * 0.235f
-            val arcSize = Size(arcR * 2f, arcR * 2f)
-            val arcLeft = cx - arcR
-
-            drawArc(
-                color = Color(0xFFFBBC05),
-                startAngle = 132f,
-                sweepAngle = 48f,
-                useCenter = false,
-                topLeft = Offset(arcLeft, arcTop),
-                size = arcSize,
-                style = Stroke(width = sw, cap = StrokeCap.Round),
-            )
-            drawArc(
-                color = Color(0xFFEA4335),
-                startAngle = 0f,
-                sweepAngle = 136f,
-                useCenter = false,
-                topLeft = Offset(arcLeft, arcTop),
-                size = arcSize,
-                style = Stroke(width = sw, cap = StrokeCap.Round),
-            )
-
-            // Stem (Google Green)
-            val cradleBottom = arcTop + arcSize.height
-            drawLine(
-                color = Color(0xFF34A853),
-                start = Offset(cx, cradleBottom),
-                end = Offset(cx, h * 0.88f),
-                strokeWidth = sw,
-                cap = StrokeCap.Round,
-            )
+        }
+        Box(
+            Modifier
+                .size(84.dp)
+                .shadow(8.dp, CircleShape, ambientColor = Color(0xFF4285F4).copy(alpha = 0.25f), spotColor = Color(0xFF4285F4).copy(alpha = 0.25f))
+                .clip(CircleShape)
+                .background(nx.card)
+                .plainClick(onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            GoogleMicGlyph(size = 38.dp)
         }
     }
 }
 
 @Composable
-fun CommandScreen(net: Net, onReach: (Boolean) -> Unit) {
-    val cs = MaterialTheme.colorScheme
+fun CommandScreen(
+    net: Net,
+    offline: Boolean,
+    hasMac: Boolean,
+    onOpenDrawer: () -> Unit,
+    onWake: () -> Unit,
+    onReach: (Boolean) -> Unit,
+) {
+    val nx = LocalNexusColors.current
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
+    var inputFocused by remember { mutableStateOf(false) }
     val log = remember { mutableStateListOf<Pair<String, Reply>>() }
     var terminalAvailable by remember { mutableStateOf(net.remoteTerminalEnabled) }
     var terminalActive by remember { mutableStateOf(false) }
@@ -552,112 +576,177 @@ fun CommandScreen(net: Net, onReach: (Boolean) -> Unit) {
 
     val suggestions = remember(text) { suggest(text) }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Spacer(Modifier.height(20.dp))
-        GoogleStyleMicButton(
-            onClick = { listen() },
-            modifier = Modifier.align(Alignment.CenterHorizontally),
+    Column(Modifier.fillMaxSize().background(nx.bg)) {
+        ScreenTopBar(
+            title = "Command",
+            onOpenDrawer = onOpenDrawer,
+            trailing = if (offline) {
+                {
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(nx.card2)
+                            .plainClick {
+                                if (hasMac) onWake() else scope.launch { onReach(net.status() != PcState.Offline) }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(if (hasMac) "Wake PC" else "PC offline", fontSize = 12.sp, color = nx.tx2, fontWeight = FontWeight.Medium)
+                    }
+                }
+            } else null,
         )
-        Spacer(Modifier.height(22.dp))
 
-        OutlinedTextField(
-            value = text,
-            onValueChange = { text = it },
-            placeholder = { Text("Type a command...") },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { sendCmd(text); text = "" }),
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        // Compact Shutdown Timer + optional Remote Terminal boxes below Type a command
-        Spacer(Modifier.height(10.dp))
-        Row(
+        Column(
             Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(cs.surfaceContainerLow)
-                .border(1.dp, cs.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                .plainClick { shutdownTimerOpen = true }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("⏱", fontSize = 15.sp)
-            Spacer(Modifier.width(10.dp))
-            Text(
-                "Shutdown Timer",
-                style = MaterialTheme.typography.labelLarge,
-                color = cs.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Text("Schedule ›", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-        }
+            Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+                MicPulseButton { listen() }
+            }
 
-        if (terminalAvailable) {
-            Spacer(Modifier.height(8.dp))
-            Row(
+            // Input pill matching HTML `.inp`
+            Box(
                 Modifier
                     .fillMaxWidth()
+                    .height(50.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFFEF4444).copy(alpha = 0.10f))
-                    .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.32f), RoundedCornerShape(16.dp))
-                    .plainClick { confirmTerminal = true }
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .background(nx.card)
+                    .border(1.dp, if (inputFocused) nx.acc else nx.line, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.CenterStart,
             ) {
-                Text(">_", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF4444))
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    "Remote Terminal",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cs.onSurface,
-                    modifier = Modifier.weight(1f),
+                if (text.isEmpty()) {
+                    Text("Type a command…", fontSize = 14.sp, color = nx.tx2)
+                }
+                BasicTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = nx.tx, fontSize = 14.sp),
+                    cursorBrush = SolidColor(nx.acc),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { sendCmd(text); text = "" }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { inputFocused = it.isFocused },
                 )
-                Text("PowerShell ›", style = MaterialTheme.typography.labelSmall, color = Color(0xFFEF4444))
             }
-        }
 
-        // Live suggestions
-        if (suggestions.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerLow)) {
-                suggestions.forEach { c ->
-                    Text(
-                        c.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = cs.onSurface,
-                        modifier = Modifier.fillMaxWidth()
-                            .plainClick {
-                                scope.launch {
-                                    text = c.text
-                                    sendCmd(c.text)
-                                    delay(350)
-                                    text = ""
+            if (suggestions.isNotEmpty()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(nx.card)
+                ) {
+                    suggestions.forEachIndexed { idx, c ->
+                        if (idx > 0) HorizontalDivider(color = nx.line, thickness = 1.dp)
+                        Text(
+                            c.text,
+                            fontSize = 14.sp,
+                            color = nx.tx,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .plainClick {
+                                    scope.launch {
+                                        text = c.text
+                                        sendCmd(c.text)
+                                        delay(320)
+                                        text = ""
+                                    }
                                 }
-                            }
-                            .padding(horizontal = 16.dp, vertical = 13.dp),
-                    )
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                        )
+                    }
                 }
             }
-        }
 
-        Spacer(Modifier.height(16.dp))
-        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-            items(log) { (cmd, ok) ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(cmd, color = cs.onSurface, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        when (ok) {
-                            Reply.Done -> "Done"; Reply.Failed -> "Failed"
-                            Reply.Offline -> "PC offline"; Reply.Unauthorized -> "Unpaired"
-                        },
-                        color = if (ok == Reply.Done) cs.onSurfaceVariant else cs.error,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+            // Action Card: Shutdown Timer + optional Remote Terminal
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(nx.card)
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .plainClick { shutdownTimerOpen = true }
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    GradientBadge(BadgeKind.Timer, size = 30.dp)
+                    Text("Shutdown Timer", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = nx.tx, modifier = Modifier.weight(1f))
+                    Text("Schedule ›", fontSize = 12.sp, color = nx.tx2)
+                }
+
+                if (terminalAvailable) {
+                    HorizontalDivider(color = nx.line, thickness = 1.dp)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .plainClick { confirmTerminal = true }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        GradientBadge(BadgeKind.Term, size = 30.dp)
+                        Text("Remote Terminal", fontWeight = FontWeight.Medium, fontSize = 14.sp, color = nx.tx, modifier = Modifier.weight(1f))
+                        Text("PowerShell ›", fontSize = 12.sp, color = nx.danger)
+                    }
                 }
             }
+
+            // Recent Commands Card matching HTML `.card` Recent list
+            if (log.isNotEmpty()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(nx.card)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        "Recent",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.3.sp,
+                        color = nx.tx2,
+                        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
+                    )
+                    log.forEachIndexed { idx, (cmd, ok) ->
+                        if (idx > 0) HorizontalDivider(color = nx.line, thickness = 1.dp)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .plainClick { sendCmd(cmd) }
+                                .padding(vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(cmd, fontSize = 14.sp, color = nx.tx, modifier = Modifier.weight(1f))
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                when (ok) {
+                                    Reply.Done -> "Done"
+                                    Reply.Failed -> "Failed"
+                                    Reply.Offline -> "PC offline"
+                                    Reply.Unauthorized -> "Unpaired"
+                                },
+                                fontSize = 12.sp,
+                                color = if (ok == Reply.Done) nx.tx2 else nx.danger,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
         }
     }
 
@@ -669,138 +758,318 @@ fun CommandScreen(net: Net, onReach: (Boolean) -> Unit) {
     }
 
     if (confirmTerminal) {
-        AlertDialog(
-            onDismissRequest = { confirmTerminal = false },
-            title = { Text("Allow Terminal Access?") },
-            text = { Text("Are you sure? Running terminal commands gives full PowerShell access on your PC. Pressing Back closes it immediately.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmTerminal = false
-                    terminalActive = true
-                }) { Text("Allow Access", color = Color(0xFFEF4444)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmTerminal = false }) { Text("Cancel") }
+        ConfirmModal(
+            title = "Allow Terminal Access?",
+            body = "Are you sure? Running terminal commands gives full PowerShell access on your PC. Pressing Back closes it immediately.",
+            confirmLabel = "Allow Access",
+            confirmColor = nx.danger,
+            onDismiss = { confirmTerminal = false },
+            onConfirm = {
+                confirmTerminal = false
+                terminalActive = true
             },
         )
     }
 }
 
 @Composable
-fun ControlScreen(net: Net, store: Store, offline: Boolean, onOfflineChange: (Boolean) -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    val ctx = LocalContext.current
+private fun AudioSwitcherCard(net: Net) {
+    val nx = LocalNexusColors.current
     val scope = rememberCoroutineScope()
-    var mac by remember { mutableStateOf(store.mac) }
-    var confirmShutdown by remember { mutableStateOf(false) }
+    var devs by remember { mutableStateOf<List<AudioDev>>(emptyList()) }
+    var expanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        devs = net.audioDevices() ?: emptyList()
+    }
+
+    val currentDev = devs.firstOrNull { it.isDefault } ?: devs.firstOrNull()
 
     Column(
         Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(nx.card)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Audio Output Switcher (Dropdown for all PC devices)
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerLow).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Audio Output", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
-            AudioSwitcher(net)
+            GradientBadge(BadgeKind.Spk, size = 36.dp)
+            Column(Modifier.weight(1f)) {
+                Text("Audio Output", fontWeight = FontWeight.Medium, fontSize = 14.5.sp, color = nx.tx)
+                Text("Tap to change device", fontSize = 12.sp, color = nx.tx2)
+            }
         }
 
-        // Wake-on-LAN and Power Control
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerLow).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text("Power & Remote Wake", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
-
-            if (mac.isNotEmpty()) {
-                Button(
-                    onClick = {
-                        scope.launch {
-                            net.wake(mac, store.ip)
-                            delay(10_000)
-                            val st = net.status()
-                            onOfflineChange(st == PcState.Offline)
-                        }
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                ) {
-                    Text("⚡ Send Wake-on-LAN Packet")
-                }
-            }
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    "Sleep" to "Sleep PC",
-                    "Lock" to "Lock PC",
-                    "Restart" to "Restart PC",
-                ).forEach { (lbl, cmd) ->
-                    Box(
-                        Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(12.dp))
-                            .background(cs.surfaceContainerHigh)
-                            .plainClick { scope.launch { net.command(cmd) } },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(lbl, style = MaterialTheme.typography.labelMedium, color = cs.onSurface)
-                    }
-                }
-            }
-
-            Box(
+        Box(Modifier.fillMaxWidth()) {
+            Row(
                 Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFFEF4444).copy(alpha = 0.14f))
-                    .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                    .plainClick { confirmShutdown = true },
-                contentAlignment = Alignment.Center,
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(nx.card2)
+                    .plainClick {
+                        expanded = !expanded
+                        if (devs.isEmpty()) {
+                            scope.launch { devs = net.audioDevices() ?: emptyList() }
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    "⏻  Shut Down PC",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFFEF4444),
+                StrokeIcon(
+                    if (currentDev?.kind == "headphones") StrokeKind.Headphones else StrokeKind.Speaker,
+                    nx.tx,
+                    size = 20.dp,
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        currentDev?.name ?: if (devs.isEmpty()) "Loading devices…" else "Select Device",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = nx.tx,
+                        maxLines = 1,
+                    )
+                    Text(
+                        if (devs.isNotEmpty()) "${devs.size} device${if (devs.size == 1) "" else "s"}" else "Default playback device",
+                        fontSize = 12.sp,
+                        color = nx.tx2,
+                    )
+                }
+                StrokeIcon(
+                    if (expanded) StrokeKind.ChevronUp else StrokeKind.ChevronDown,
+                    nx.tx2,
+                    size = 18.dp,
                 )
             }
+
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                modifier = Modifier.background(nx.card2),
+            ) {
+                devs.forEach { dev ->
+                    val isCurrent = dev.isDefault
+                    DropdownMenuItem(
+                        text = {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                StrokeIcon(
+                                    if (dev.kind == "headphones") StrokeKind.Headphones else StrokeKind.Speaker,
+                                    if (isCurrent) nx.acc else nx.tx,
+                                    size = 18.dp,
+                                )
+                                Text(
+                                    dev.name,
+                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isCurrent) nx.acc else nx.tx,
+                                )
+                            }
+                        },
+                        onClick = {
+                            expanded = false
+                            if (!isCurrent) {
+                                scope.launch {
+                                    if (net.audioSwitch(dev.id)) {
+                                        devs = devs.map { it.copy(isDefault = it.id == dev.id) }
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+            }
         }
-        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+fun ControlScreen(
+    net: Net,
+    store: Store,
+    offline: Boolean,
+    onOpenDrawer: () -> Unit,
+    onOfflineChange: (Boolean) -> Unit,
+) {
+    val nx = LocalNexusColors.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val mac = store.mac
+    var confirmShutdown by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().background(nx.bg)) {
+        ScreenTopBar(title = "Control", onOpenDrawer = onOpenDrawer)
+
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AudioSwitcherCard(net)
+
+            // Power & Remote Wake Card matching HTML
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(nx.card)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    GradientBadge(BadgeKind.Bolt, size = 36.dp)
+                    Text("Power & Remote Wake", fontWeight = FontWeight.Medium, fontSize = 14.5.sp, color = nx.tx)
+                }
+
+                // Primary Wake-on-LAN pill button
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .clip(CircleShape)
+                        .background(nx.pri)
+                        .plainClick {
+                            if (mac.isEmpty()) {
+                                Toast.makeText(ctx, "PC MAC not saved yet — connect once while PC is online", Toast.LENGTH_SHORT).show()
+                            } else {
+                                scope.launch {
+                                    net.wake(mac, store.ip)
+                                    Toast.makeText(ctx, "Wake-on-LAN packet sent", Toast.LENGTH_SHORT).show()
+                                    delay(10_000)
+                                    onOfflineChange(net.status() == PcState.Offline)
+                                }
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    StrokeIcon(StrokeKind.Bolt, nx.onp, size = 18.dp)
+                    Text("Send Wake-on-LAN Packet", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = nx.onp)
+                }
+
+                // 3 Gradient Tile Buttons: Sleep (Blue), Lock (Amber), Restart (Teal)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val tiles = listOf(
+                        Triple(PowerTileKind.Moon, Color(0xFF5AA2FF) to Color(0xFF1A66F0), "Sleep PC"),
+                        Triple(PowerTileKind.Lock, Color(0xFFFFD04D) to Color(0xFFF5A300), "Lock PC"),
+                        Triple(PowerTileKind.Restart, Color(0xFF3CD6C7) to Color(0xFF0E9AA7), "Restart PC"),
+                    )
+                    tiles.forEach { (glyph, grad, cmd) ->
+                        val shape = RoundedCornerShape(18.dp)
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(54.dp)
+                                .shadow(2.dp, shape, ambientColor = Color.Black.copy(alpha = 0.18f))
+                                .clip(shape)
+                                .background(Brush.verticalGradient(listOf(grad.first, grad.second)))
+                                .plainClick {
+                                    scope.launch {
+                                        val res = net.command(cmd)
+                                        if (res == Reply.Offline) {
+                                            onOfflineChange(true)
+                                            Toast.makeText(ctx, "PC is offline", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            PowerTileGlyph(glyph, size = 30.dp)
+                        }
+                    }
+                }
+
+                // Danger Shut Down PC button
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(nx.danger.copy(alpha = 0.13f))
+                        .border(1.dp, nx.danger.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
+                        .plainClick { confirmShutdown = true },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    StrokeIcon(StrokeKind.Pow, nx.danger, size = 18.dp)
+                    Text("Shut Down PC", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = nx.danger)
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
     }
 
     if (confirmShutdown) {
         val targetPc = store.pcName.ifEmpty { "your PC" }
-        AlertDialog(
-            onDismissRequest = { confirmShutdown = false },
-            title = { Text("Shut Down PC?") },
-            text = { Text("Are you sure you want to shut down $targetPc? (5s timer starts on PC)") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmShutdown = false
-                    scope.launch {
-                        val res = net.command("Shutdown PC")
-                        Toast.makeText(
-                            ctx,
-                            if (res == Reply.Done) "Shutting down $targetPc..." else "Could not reach PC",
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                }) { Text("Shut Down", color = Color(0xFFEF4444)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmShutdown = false }) { Text("Cancel") }
+        ConfirmModal(
+            title = "Shut Down PC?",
+            body = "Are you sure you want to shut down $targetPc? (5s timer starts on PC)",
+            confirmLabel = "Shut Down",
+            confirmColor = nx.danger,
+            onDismiss = { confirmShutdown = false },
+            onConfirm = {
+                confirmShutdown = false
+                scope.launch {
+                    val res = net.command("Shutdown PC")
+                    Toast.makeText(
+                        ctx,
+                        if (res == Reply.Done) "Shutting down $targetPc…" else "Could not reach PC",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
             },
         )
     }
 }
 
 @Composable
-fun SettingsScreen(store: Store, net: Net, speed: Float, onSpeed: (Float) -> Unit, onUnpaired: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
+private fun NexusSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val nx = LocalNexusColors.current
+    val trackColor by animateColorAsState(if (checked) nx.acc else nx.card2, label = "swTrack")
+    val borderColor by animateColorAsState(if (checked) nx.acc else nx.tx2, label = "swBorder")
+    val thumbColor by animateColorAsState(if (checked) nx.bg else nx.tx2, label = "swThumb")
+    val thumbSize by animateDpAsState(if (checked) 20.dp else 16.dp, label = "swSz")
+    val thumbX by animateDpAsState(if (checked) 25.dp else 5.dp, label = "swX")
+
+    Box(
+        Modifier
+            .size(width = 50.dp, height = 30.dp)
+            .clip(CircleShape)
+            .background(trackColor)
+            .border(2.dp, borderColor, CircleShape)
+            .plainClick { onCheckedChange(!checked) }
+    ) {
+        Box(
+            Modifier
+                .offset(x = thumbX)
+                .align(Alignment.CenterStart)
+                .size(thumbSize)
+                .clip(CircleShape)
+                .background(thumbColor)
+        )
+    }
+}
+
+@Composable
+fun SettingsScreen(
+    store: Store,
+    net: Net,
+    speed: Float,
+    onOpenDrawer: () -> Unit,
+    onSpeed: (Float) -> Unit,
+    onUnpaired: () -> Unit,
+) {
+    val nx = LocalNexusColors.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var autoKey by remember { mutableStateOf(store.autoKeyboard) }
@@ -833,141 +1102,239 @@ fun SettingsScreen(store: Store, net: Net, speed: Float, onSpeed: (Float) -> Uni
         }
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        // Connected PC (Shows PC name + Unpair button right inside the card!)
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerLow).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text("Connected PC", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF34C759)))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    store.pcName.ifEmpty { "Windows PC" },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cs.onSurface,
-                )
-                Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(cs.error.copy(alpha = 0.12f))
-                        .plainClick {
-                            scope.launch {
-                                net.unpair()
-                                store.clearPairing()
-                                onUnpaired()
-                            }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                ) {
-                    Text("Unpair", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = cs.error)
-                }
-            }
-        }
+    Column(Modifier.fillMaxSize().background(nx.bg)) {
+        ScreenTopBar(title = "Settings", onOpenDrawer = onOpenDrawer)
 
-        // Trackpad cursor speed
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerLow).padding(20.dp),
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Cursor Speed", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-            Slider(value = speed, onValueChange = onSpeed, valueRange = 0.5f..2.5f)
-        }
-
-        // Keyboard Mode (Manual vs Auto)
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerLow).padding(20.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Auto-open Keyboard", style = MaterialTheme.typography.bodyLarge, color = cs.onSurface)
-                    Text("Off = manual tap on '⌨️ Keys' button", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                }
-                Switch(
-                    checked = autoKey,
-                    onCheckedChange = {
-                        autoKey = it
-                        store.autoKeyboard = it
-                    }
-                )
-            }
-        }
-
-        // Phone Clipboard Sync (Zero-notification idle background sync)
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerLow).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Clipboard Sync", style = MaterialTheme.typography.bodyLarge, color = cs.onSurface)
-                    Text(
-                        "Sync copied text, links & screenshots to PC (no notification)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = clipSync,
-                    onCheckedChange = { enableClipboardSync(it) },
-                )
-            }
-            if (clipSync) {
+            // Card 1: Connected PC + Unpair pill
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(nx.card)
+                    .padding(16.dp),
+            ) {
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(
-                        if (bgEnabled) "Idle auto-sync active (no battery drain)" else "Enable Accessibility for silent background sync",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (bgEnabled) Color(0xFF34C759) else cs.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (!bgEnabled) {
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(cs.primary)
-                                .plainClick {
-                                    ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Text("Enable", style = MaterialTheme.typography.labelMedium, color = cs.onPrimary)
+                    GradientBadge(BadgeKind.Pc, size = 36.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Connected PC", fontSize = 12.sp, color = nx.tx2)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(nx.greenDot))
+                            Text(
+                                store.pcName.ifEmpty { "Windows PC" },
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = nx.tx,
+                            )
                         }
                     }
                     Box(
                         Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(cs.surfaceContainerHigh)
+                            .clip(CircleShape)
+                            .background(nx.danger.copy(alpha = 0.13f))
                             .plainClick {
-                                bgEnabled = ClipboardAccessibilityService.isEnabled(ctx)
                                 scope.launch {
-                                    val ok = ClipboardSyncHelper.syncClipboardNow(ctx, store, net, force = true)
-                                    Toast.makeText(
-                                        ctx,
-                                        if (ok) "Clipboard synced to PC" else "No text/link/image in clipboard",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
+                                    net.unpair()
+                                    store.clearPairing()
+                                    onUnpaired()
                                 }
                             }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
                     ) {
-                        Text("Sync Now", style = MaterialTheme.typography.labelMedium, color = cs.onSurface)
+                        Text("Unpair", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = nx.danger)
                     }
                 }
             }
-        }
 
-        Spacer(Modifier.height(16.dp))
+            // Card 2: Cursor Speed Slider
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(nx.card)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    GradientBadge(BadgeKind.Speed, size = 36.dp)
+                    Text("Cursor Speed", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = nx.tx, modifier = Modifier.weight(1f))
+                    Text(String.format(Locale.US, "%.1f×", speed), fontSize = 12.5.sp, color = nx.tx2)
+                }
+                Slider(
+                    value = speed,
+                    onValueChange = onSpeed,
+                    valueRange = 0.5f..2.5f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = nx.acc,
+                        activeTrackColor = nx.acc,
+                        inactiveTrackColor = nx.card2,
+                    ),
+                )
+            }
+
+            // Card 3: Auto-open Keyboard
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(nx.card)
+                    .padding(16.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    GradientBadge(BadgeKind.Kb, size = 36.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Auto-open Keyboard", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = nx.tx)
+                        Text("Off = manual tap on “Keys”", fontSize = 12.sp, color = nx.tx2)
+                    }
+                    NexusSwitch(
+                        checked = autoKey,
+                        onCheckedChange = {
+                            autoKey = it
+                            store.autoKeyboard = it
+                        },
+                    )
+                }
+            }
+
+            // Card 4: Clipboard Sync + status footer row
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(nx.card)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    GradientBadge(BadgeKind.Clip, size = 36.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Clipboard Sync", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = nx.tx)
+                        Text("Text, links & screenshots to PC, no notification", fontSize = 12.sp, color = nx.tx2)
+                    }
+                    NexusSwitch(
+                        checked = clipSync,
+                        onCheckedChange = { enableClipboardSync(it) },
+                    )
+                }
+
+                if (clipSync) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            if (bgEnabled) "Idle auto-sync active (no battery drain)" else "Enable Accessibility for silent background sync",
+                            fontSize = 12.sp,
+                            color = if (bgEnabled) nx.green else nx.tx2,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (!bgEnabled) {
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(nx.pri)
+                                    .plainClick { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                            ) {
+                                Text("Enable", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = nx.onp)
+                            }
+                        }
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(nx.card2)
+                                .plainClick {
+                                    bgEnabled = ClipboardAccessibilityService.isEnabled(ctx)
+                                    scope.launch {
+                                        val ok = ClipboardSyncHelper.syncClipboardNow(ctx, store, net, force = true)
+                                        Toast.makeText(
+                                            ctx,
+                                            if (ok) "Clipboard synced to PC" else "No text/link/image in clipboard",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text("Sync Now", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = nx.tx)
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun ConfirmModal(
+    title: String,
+    body: String,
+    confirmLabel: String,
+    confirmColor: Color,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val nx = LocalNexusColors.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(nx.card)
+                .padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(title, fontSize = 20.sp, fontWeight = FontWeight.Medium, color = nx.tx)
+            Text(body, fontSize = 13.5.sp, color = nx.tx2)
+            Row(
+                Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Cancel",
+                    color = nx.tx2,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.plainClick(onDismiss).padding(4.dp),
+                )
+                Text(
+                    confirmLabel,
+                    color = confirmColor,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.plainClick(onConfirm).padding(4.dp),
+                )
+            }
+        }
     }
 }

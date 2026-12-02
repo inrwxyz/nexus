@@ -78,10 +78,10 @@ jobs:
             - **Android Companion App:** `NexusCompanion.apk`
 
             ### Highlights:
+            - **Refreshed Nexus Branding & Material You Companion**: Applied the new monochrome interlocking-ring Nexus logo across desktop UI, window/tray/NSIS icons, and Android `NexusCompanion` (`DesignIcons`, updated theme, adaptive launcher icons, and Material You UI)
+            - **Streamlined Voice Command**: Removed `AI & Keys` (DPAPI vault, external LLM providers, Ollama local LLM, AI dictation, and TTS talkback) along with unused WinRT features, restoring the focused 4-tab layout (`Overview`, `Voice`, `Commands`, `System`) while preserving legacy settings compatibility
             - **Native Rust Screen Mirror**: Win32 + Direct3D 11 (`ID3D11VideoProcessor`) + Windows Media Foundation H.264/AAC/Opus decoding and `cpal` WASAPI audio with auto-rotation, `F11` fullscreen, and live Phone Screen Off / Audio controls
-            - **Uniform 4-Module Sidebar & First-Run Chooser**: Equal-sized 4-module cards (`Voice`, `Circle to Search`, `Phone Link`, `Screen Mirror`) across desktop and setup modal with low-memory tray residency
-            - **Streamlined Phone Link & Companion App**: Removed legacy Gamepad / Game Mode across PC and Android (`NexusCompanion`) with clean backward compatibility for existing settings files
-            - **Improved Dark-Surface OCR Merging**: Adaptive dark contrast normalization and quality-based overlap box replacement for Circle to Search
+            - **Improved Dark-Surface OCR & Phone Link**: Adaptive dark OCR merging for Circle to Search, 120Hz UDP trackpad, clipboard sync, on-demand QR pairing, and opt-in Remote Terminal
             - *Notice:* Speech-to-text uses Google's unofficial Chromium v2 speech endpoint (see README for details & privacy notice).
           releaseDraft: false
           prerelease: false

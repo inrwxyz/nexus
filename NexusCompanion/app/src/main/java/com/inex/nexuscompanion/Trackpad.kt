@@ -9,6 +9,11 @@ import android.os.Build
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -18,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,7 +35,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -42,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -57,6 +63,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -69,10 +76,10 @@ import kotlin.math.abs
 private const val MOVE_GAIN = 1.4f
 private const val MOVE_ACCEL = 0.12f
 private const val MOVE_GAIN_MAX = 4.2f
-private const val SCROLL_GAIN = 0.6f           // Smooth, normal-speed two finger scrolling
+private const val SCROLL_GAIN = 0.6f
 private const val NATURAL_SCROLL = true
 private const val TAP_MAX_MS = 320L
-private const val HOLD_MS = 350L              // finger held still this long => mouse-down (drag)
+private const val HOLD_MS = 350L
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -87,28 +94,22 @@ fun TrackpadScreen(
     enabled: Boolean,
     locked: Boolean,
     autoKeyboard: Boolean = false,
+    onOpenDrawer: () -> Unit,
     onLockedChange: (Boolean) -> Unit,
     onToggle: () -> Unit,
 ) {
+    val nx = LocalNexusColors.current
     val view = LocalView.current
     val ctx = LocalContext.current
     val userSpeed by rememberUpdatedState(speed)
-    val chip = Color(0xFF1C1C1E)
 
     var keyboardOpen by remember { mutableStateOf(false) }
     var textInput by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    // Auto-open keyboard when user clicks text box on PC (and auto-close on enter or leave)
     DisposableEffect(autoKeyboard) {
-        if (autoKeyboard) {
-            net.onAutoKeyboard = { open ->
-                keyboardOpen = open
-            }
-        } else {
-            net.onAutoKeyboard = null
-        }
+        net.onAutoKeyboard = if (autoKeyboard) { open -> keyboardOpen = open } else null
         onDispose { net.onAutoKeyboard = null }
     }
 
@@ -120,7 +121,6 @@ fun TrackpadScreen(
         }
     }
 
-    // Child lock: immersive (bars hidden) + screen pinning (blocks home/recents/back navigation) strictly portrait
     DisposableEffect(locked) {
         val act = ctx.findActivity()
         if (act != null) {
@@ -140,9 +140,8 @@ fun TrackpadScreen(
             }
         }
     }
-    BackHandler(enabled = locked) { /* swallowed */ }
+    BackHandler(enabled = locked) { /* swallowed while locked */ }
 
-    // Auto-focus and show soft keyboard when keyboardOpen becomes true
     LaunchedEffect(keyboardOpen) {
         if (keyboardOpen) {
             delay(100)
@@ -166,74 +165,96 @@ fun TrackpadScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
+    Column(Modifier.fillMaxSize().background(nx.bg)) {
         if (!locked) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, bottom = 8.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Touchpad", style = MaterialTheme.typography.titleSmall, color = Color.White.copy(alpha = 0.7f))
-                Spacer(Modifier.weight(1f))
-
-                // Keyboard toggle button
                 Box(
-                    Modifier.clip(RoundedCornerShape(20.dp))
-                        .background(if (keyboardOpen) Color.White else chip)
-                        .plainClick { keyboardOpen = !keyboardOpen }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .plainClick(onOpenDrawer),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        "⌨️ Keys",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (keyboardOpen) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (keyboardOpen) Color.Black else Color.White,
-                    )
+                    StrokeIcon(StrokeKind.Menu, nx.tx, size = 21.dp)
                 }
 
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.weight(1f))
 
-                // Lock button
+                val pillShape = RoundedCornerShape(20.dp)
+
+                Row(
+                    Modifier
+                        .clip(pillShape)
+                        .background(if (keyboardOpen) nx.pri else nx.card2)
+                        .border(1.dp, if (keyboardOpen) nx.pri else nx.line, pillShape)
+                        .plainClick { keyboardOpen = !keyboardOpen }
+                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    val fg = if (keyboardOpen) nx.onp else nx.tx
+                    StrokeIcon(StrokeKind.Kb, fg, size = 14.dp)
+                    Text("Keys", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = fg)
+                }
+
+                Row(
+                    Modifier
+                        .clip(pillShape)
+                        .background(nx.card2)
+                        .border(1.dp, nx.line, pillShape)
+                        .plainClick { onLockedChange(true) }
+                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    StrokeIcon(StrokeKind.Lock, nx.tx, size = 14.dp)
+                    Text("Lock", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = nx.tx)
+                }
+
                 Box(
-                    Modifier.clip(RoundedCornerShape(20.dp)).background(chip)
-                        .plainClick {
-                            onLockedChange(true)
-                        }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                ) { Text("🔒 Lock", style = MaterialTheme.typography.labelMedium, color = Color.White) }
-
-                Spacer(Modifier.width(8.dp))
-
-                // On / Off button
-                Box(
-                    Modifier.clip(RoundedCornerShape(20.dp))
-                        .background(if (enabled) Color.White else chip)
+                    Modifier
+                        .clip(pillShape)
+                        .background(if (enabled) nx.pri else nx.card2)
+                        .border(1.dp, if (enabled) nx.pri else nx.line, pillShape)
                         .plainClick(onToggle)
-                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         if (enabled) "On" else "Off",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (enabled) Color.Black else Color.White.copy(alpha = 0.6f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (enabled) nx.onp else nx.tx2,
                     )
                 }
             }
         }
 
-        // Keyboard panel (quick keys + input field) - available in both locked and unlocked modes!
-        if (keyboardOpen) {
+        AnimatedVisibility(
+            visible = keyboardOpen,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF141416))
-                    .border(1.dp, Color(0xFF2C2C2E), RoundedCornerShape(16.dp))
-                    .padding(10.dp)
+                    .then(if (locked) Modifier.displayCutoutPadding().padding(top = 8.dp) else Modifier)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(nx.card)
+                    .border(1.dp, nx.line, RoundedCornerShape(18.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Quick keys row (essential PC navigation keys not found on Android keyboards)
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val quickKeys = listOf(
@@ -246,8 +267,9 @@ fun TrackpadScreen(
                     )
                     quickKeys.forEach { (lbl, action) ->
                         Box(
-                            Modifier.clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFF242426))
+                            Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(nx.card2)
                                 .plainClick {
                                     view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                                     action()
@@ -255,35 +277,37 @@ fun TrackpadScreen(
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(lbl, style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            Text(lbl, fontSize = 12.sp, color = nx.tx)
                         }
                     }
                     Spacer(Modifier.weight(1f))
                     Box(
-                        Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF2C2C2E))
+                        Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(nx.card2)
                             .plainClick {
                                 keyboardOpen = false
                                 keyboardController?.hide()
                             },
                         contentAlignment = Alignment.Center,
-                    ) { Text("✕", fontSize = 12.sp, color = Color.White.copy(alpha = 0.7f)) }
+                    ) {
+                        StrokeIcon(StrokeKind.Close, nx.tx2, size = 14.dp)
+                    }
                 }
 
-                Spacer(Modifier.height(8.dp))
-
-                // Real-time text input field with Enter button
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF1E1E20))
-                        .border(1.dp, Color(0xFF2C2C2E), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .background(nx.bg)
+                        .border(1.dp, nx.line, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.weight(1f)) {
                         if (textInput.isEmpty()) {
-                            Text("Type here (sends keys live to PC)...", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                            Text("Type here (sends keys live to PC)…", fontSize = 12.sp, color = nx.tx2)
                         }
                         BasicTextField(
                             value = textInput,
@@ -306,8 +330,8 @@ fun TrackpadScreen(
                                 }
                                 textInput = newText
                             },
-                            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-                            cursorBrush = SolidColor(Color.White),
+                            textStyle = TextStyle(color = nx.tx, fontSize = 13.5.sp),
+                            cursorBrush = SolidColor(nx.acc),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(onSend = { doEnter() }),
                             modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
@@ -317,35 +341,40 @@ fun TrackpadScreen(
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (textInput.isNotEmpty()) Color.White else Color(0xFF2C2C2E))
+                            .background(if (textInput.isNotEmpty()) nx.pri else nx.card2)
                             .plainClick { doEnter() }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
                     ) {
                         Text(
                             "Enter ↵",
-                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (textInput.isNotEmpty()) Color.Black else Color.Gray,
+                            color = if (textInput.isNotEmpty()) nx.onp else nx.tx2,
                         )
                     }
                 }
             }
         }
 
+        val padShape = RoundedCornerShape(22.dp)
         Box(
-            Modifier.fillMaxWidth().weight(1f).onSizeChanged { size ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    // Screen pinning is the real lock; exclusion rect is best effort
-                    view.systemGestureExclusionRects =
-                        if (locked) listOf(Rect(0, 0, size.width, size.height)) else emptyList()
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .then(if (locked) Modifier.displayCutoutPadding().padding(horizontal = 14.dp, vertical = 14.dp) else Modifier.padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 14.dp))
+                .onSizeChanged { size ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        view.systemGestureExclusionRects =
+                            if (locked) listOf(Rect(0, 0, size.width, size.height)) else emptyList()
+                    }
                 }
-            }
         ) {
-            // ── Pitch-black glass pad: proven original gesture engine with tuned scroll ──
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black)
+                    .clip(padShape)
+                    .background(nx.padBg)
+                    .border(1.8.dp, nx.padBorder, padShape)
                     .pointerInput(enabled) {
                         if (!enabled) return@pointerInput
                         val slop = viewConfiguration.touchSlop
@@ -364,7 +393,6 @@ fun TrackpadScreen(
 
                             try {
                                 while (true) {
-                                    // 1 finger held still => wake up after HOLD_MS and start dragging
                                     val holdArmed = t0 != 0L && maxFingers == 1 && !moved && !dragging
                                     val event = if (holdArmed) {
                                         val left = HOLD_MS - (SystemClock.uptimeMillis() - t0)
@@ -387,7 +415,6 @@ fun TrackpadScreen(
                                     if (t0 == 0L) t0 = pressed.first().uptimeMillis
                                     maxFingers = maxOf(maxFingers, pressed.size)
 
-                                    // Second finger while dragging => drop the item, continue as scroll/gesture
                                     if (dragging && pressed.size >= 2) {
                                         dragging = false
                                         net.up("left")
@@ -430,7 +457,7 @@ fun TrackpadScreen(
 
                                 val duration = endT - t0
                                 when {
-                                    dragging -> { /* release handled in finally */ }
+                                    dragging -> Unit
                                     !moved && duration < TAP_MAX_MS -> when (maxFingers) {
                                         1 -> net.click("left")
                                         2 -> net.click("right")
@@ -449,20 +476,34 @@ fun TrackpadScreen(
                             } finally {
                                 if (dragging) {
                                     net.up("left")
-                                    net.up("left") // twice: UDP can drop one packet
+                                    net.up("left")
                                 }
                             }
                         }
                     }
             )
 
-            // ── Floating controls in locked mode ──
+            if (!locked) {
+                Text(
+                    "Touchpad",
+                    fontSize = 11.5.sp,
+                    letterSpacing = 0.5.sp,
+                    color = nx.tx2.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 10.dp),
+                )
+            }
+
             if (!enabled) {
                 Text(
-                    "Touchpad is Off · Tap 'Off' above to turn on",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.26f),
-                    modifier = Modifier.align(Alignment.Center),
+                    "Touchpad is Off · tap “Off” above to turn on",
+                    fontSize = 12.5.sp,
+                    color = nx.tx2,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp),
                 )
             }
 
@@ -470,34 +511,36 @@ fun TrackpadScreen(
                 Row(
                     Modifier
                         .align(Alignment.TopEnd)
-                        .padding(16.dp),
+                        .padding(top = 14.dp, end = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Floating keyboard toggle button in locked mode
                     Box(
                         Modifier
-                            .size(46.dp)
+                            .size(44.dp)
+                            .shadow(2.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.16f))
                             .clip(CircleShape)
-                            .background(if (keyboardOpen) Color.White else Color.White.copy(alpha = 0.18f))
+                            .background(if (keyboardOpen) nx.pri else nx.card)
+                            .border(1.dp, if (keyboardOpen) nx.pri else nx.line, CircleShape)
                             .plainClick { keyboardOpen = !keyboardOpen },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("⌨️", fontSize = 18.sp)
+                        StrokeIcon(StrokeKind.Kb, if (keyboardOpen) nx.onp else nx.tx, size = 20.dp)
                     }
 
-                    // Floating lock icon: double-tap to unlock
                     Box(
                         Modifier
-                            .size(46.dp)
+                            .size(44.dp)
+                            .shadow(2.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.16f))
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.18f))
+                            .background(nx.card)
+                            .border(1.dp, nx.line, CircleShape)
                             .pointerInput(Unit) {
                                 detectTapGestures(onDoubleTap = { onLockedChange(false) })
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("🔒", fontSize = 18.sp)
+                        StrokeIcon(StrokeKind.Lock, nx.tx, size = 20.dp)
                     }
                 }
             }

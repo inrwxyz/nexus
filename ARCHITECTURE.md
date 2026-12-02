@@ -19,7 +19,6 @@ nexus/
 │   ├── voice.rs                   # Audio capture + Chromium Speech v2 client
 │   ├── wake_word.rs               # Local offline wake-word matcher
 │   ├── executor/                  # Local command parser, timed power actions, window & media controls
-│   ├── ai/                        # Optional PC-only Voice AI, DPAPI multi-key vault, dictation, TTS & PowerShell guard
 │   ├── modules/
 │   │   ├── circle_search.rs       # Dynamic BitBlt capture -> temporary WebView2 overlay -> K32EmptyWorkingSet cleanup
 │   │   ├── cs/                    # Capture, OCR (Windows.Media.Ocr), hotkey, pill trigger, translate, music ID
@@ -36,14 +35,14 @@ nexus/
     ├── main.ts                    # Settings shell entrypoint, 4-tab sidebar routing, first-run #setup-modal
     ├── types/                     # Strict TypeScript domain models & Tauri globals
     ├── js/core/                   # State, DOM helpers, modals, hotkeys, updater, tray bridge
-    └── js/features/               # Voice, Voice AI, Circle to Search, Phone Link & Screen Mirror
+    └── js/features/               # Voice, Circle to Search, Phone Link & Screen Mirror
 ```
 
 ## Core Design Principles
 
 1. **Zero Idle Cost for Disabled Modules:**
    - Top-level modules are consolidated into four independently toggleable pillars:
-     1. **Voice** (`voice`) — includes the `Voice -> AI & Keys` subsection (`ai_assistant` / `dictation`).
+     1. **Voice** (`voice`) — offline wake-word matching, fast local command execution (`Overview | Voice | Commands | System`), and Corner Pill / Inex Island HUD feedback.
      2. **Circle to Search** (`search`) — destroys its overlay window on close and empties process working sets; idles behind a native Win32 trigger/hotkey when inactive.
      3. **Phone Link** (`companion`) — handles trackpad, clipboard sync, voice relay, audio routing, and opt-in Remote Terminal (`Pairing | Features | System`).
      4. **Screen Mirror** (`mirror`) — idle until a user connects/starts mirroring or QR pairing.
