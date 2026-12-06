@@ -63,6 +63,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -146,10 +149,16 @@ fun App(store: Store, net: Net) {
     LaunchedEffect(paired) {
         if (paired) {
             net.configure(store.ip, store.port, store.token, store.udpPort)
+            CompanionNotification.update(ctx, store)
             offline = net.status() == PcState.Offline
             if (net.lastMac.isNotEmpty()) { store.mac = net.lastMac; mac = net.lastMac }
             if (net.lastPcName.isNotEmpty()) { store.pcName = net.lastPcName; pcName = net.lastPcName }
+            CompanionNotification.update(ctx, store)
+            if (store.shareWallpaper && !offline) {
+                WallpaperSyncHelper.syncIfEnabled(ctx, store, net)
+            }
         } else {
+            CompanionNotification.cancel(ctx)
             net.clear()
             activeTab = NavTab.Trackpad
             drawerOpen = false
@@ -1072,11 +1081,35 @@ fun SettingsScreen(
     val nx = LocalNexusColors.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
     var autoKey by remember { mutableStateOf(store.autoKeyboard) }
     var clipSync by remember { mutableStateOf(store.clipboardSync) }
     var bgEnabled by remember { mutableStateOf(ClipboardAccessibilityService.isEnabled(ctx)) }
+    var shareWp by remember { mutableStateOf(store.shareWallpaper) }
+    var wpPermOk by remember { mutableStateOf(WallpaperSyncHelper.hasPermission(ctx)) }
 
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        wpPermOk = WallpaperSyncHelper.hasPermission(ctx)
+        CompanionNotification.update(ctx, store)
+        if (shareWp && wpPermOk) {
+            scope.launch { WallpaperSyncHelper.syncIfEnabled(ctx, store, net, force = true) }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                bgEnabled = ClipboardAccessibilityService.isEnabled(ctx)
+                wpPermOk = WallpaperSyncHelper.hasPermission(ctx)
+                CompanionNotification.update(ctx, store)
+                if (shareWp && wpPermOk) {
+                    scope.launch { WallpaperSyncHelper.syncIfEnabled(ctx, store, net) }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
     LaunchedEffect(clipSync) {
         bgEnabled = ClipboardAccessibilityService.isEnabled(ctx)
@@ -1088,6 +1121,9 @@ fun SettingsScreen(
         if (on) {
             val missing = mutableListOf<String>()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    missing += Manifest.permission.POST_NOTIFICATIONS
+                }
                 if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
                     missing += Manifest.permission.READ_MEDIA_IMAGES
                 }
@@ -1096,8 +1132,45 @@ fun SettingsScreen(
             }
             if (missing.isNotEmpty()) permLauncher.launch(missing.toTypedArray())
             bgEnabled = ClipboardAccessibilityService.isEnabled(ctx)
+            CompanionNotification.update(ctx, store)
             scope.launch {
                 ClipboardSyncHelper.syncClipboardNow(ctx, store, net, force = true)
+            }
+        }
+    }
+
+    fun toggleShareWallpaper(on: Boolean) {
+        shareWp = on
+        store.shareWallpaper = on
+        if (on) {
+            wpPermOk = WallpaperSyncHelper.hasPermission(ctx)
+            if (!wpPermOk) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    try {
+                        val i = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                            data = Uri.parse("package:${ctx.packageName}")
+                        }
+                        ctx.startActivity(i)
+                    } catch (_: Exception) {
+                        ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                    }
+                } else {
+                    val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        Manifest.permission.READ_MEDIA_IMAGES
+                    } else {
+                        Manifest.permission.READ_EXTERNAL_STORAGE
+                    }
+                    permLauncher.launch(arrayOf(perm))
+                }
+            } else {
+                scope.launch {
+                    val ok = WallpaperSyncHelper.syncIfEnabled(ctx, store, net, force = true)
+                    Toast.makeText(
+                        ctx,
+                        if (ok) "Wallpaper synced to PC" else "Could not read current wallpaper",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
             }
         }
     }
@@ -1231,7 +1304,7 @@ fun SettingsScreen(
                     GradientBadge(BadgeKind.Clip, size = 36.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Clipboard Sync", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = nx.tx)
-                        Text("Text, links & screenshots to PC, no notification", fontSize = 12.sp, color = nx.tx2)
+                        Text("Sync copied text, links & screenshots to PC", fontSize = 12.sp, color = nx.tx2)
                     }
                     NexusSwitch(
                         checked = clipSync,
@@ -1246,7 +1319,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            if (bgEnabled) "Idle auto-sync active (no battery drain)" else "Enable Accessibility for silent background sync",
+                            if (bgEnabled) "Background auto-sync active" else "Enable Accessibility for automatic background sync",
                             fontSize = 12.sp,
                             color = if (bgEnabled) nx.green else nx.tx2,
                             modifier = Modifier.weight(1f),
@@ -1282,6 +1355,43 @@ fun SettingsScreen(
                             Text("Sync Now", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = nx.tx)
                         }
                     }
+                }
+            }
+
+            // Card 5: Optional Phone Wallpaper preview on PC
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(nx.card)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    GradientBadge(BadgeKind.Pc, size = 36.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Show Wallpaper on PC", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = nx.tx)
+                        Text(
+                            "Optional: show your wallpaper inside the PC pairing frame. Safe to leave off.",
+                            fontSize = 12.sp,
+                            color = nx.tx2,
+                        )
+                    }
+                    NexusSwitch(
+                        checked = shareWp,
+                        onCheckedChange = { toggleShareWallpaper(it) },
+                    )
+                }
+                if (shareWp && !wpPermOk) {
+                    Text(
+                        "Needs storage permission on Android to read system wallpaper (tap toggle again to grant).",
+                        fontSize = 11.5.sp,
+                        color = nx.tx2,
+                    )
                 }
             }
 

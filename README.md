@@ -29,8 +29,8 @@ Nexus is a lightweight Windows desktop companion offering ambient voice automati
   - **User Responsibility Policy:** This tool is provided strictly as-is with **no warranty or guarantee**. Enabling or running commands via Remote Terminal can modify or delete files or system state; all usage and consequences are solely the user's responsibility.
 - **Circle to Search**:
   - Offline screen region OCR via Windows OCR (for installed Windows OCR languages), in-place or web Google Translate, Visual Lens search, and WASAPI music recognition.
-- **Inex Island Integration & Screen Mirror**:
-  - Named pipe IPC (`\\.\pipe\inex_island_ipc`) for status & timers, plus native **Nexus Screen Mirror** (wired USB, QR pairing, and persistent `:5555` wireless ADB streaming decoded via Windows Media Foundation + Direct3D 11 native window with `cpal` WASAPI audio and live screen-off/audio controls).
+- **Dynamic Notch Integration & Screen Mirror**:
+  - Named pipe IPC (`\\.\pipe\DynamicNotchNexus`) for status & timers, plus native **Nexus Screen Mirror** (wired USB, QR pairing, and persistent `:5555` wireless ADB streaming decoded via Windows Media Foundation + Direct3D 11 native window with `cpal` WASAPI audio and live screen-off/audio controls).
 
 ## Project Structure
 

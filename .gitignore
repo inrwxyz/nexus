@@ -76,3 +76,6 @@ $RECYCLE.BIN/
 # Local phone pairing data (private IP / device model)
 wireless_device.json
 *wireless_device.json
+
+# Local agent instructions (never push to public GitHub)
+AGENTS.md

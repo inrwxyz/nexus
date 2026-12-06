@@ -137,6 +137,7 @@ fn show_settings_window(app: &AppHandle) {
         let state = app.state::<Arc<Mutex<settings::AuraSettings>>>();
         let current = state.lock().unwrap().clone();
         voice::set_listening_allowed(current.module_should_run_now("voice"));
+        engine::wake_voice_engine();
         modules::circle_search::sync_with_settings(&current, true);
         modules::scrcpy::sync_with_settings(&current);
     }
@@ -183,6 +184,7 @@ fn save_settings(
 
     *state.lock().unwrap() = normalized.clone();
     voice::set_listening_allowed(normalized.module_should_run_now("voice"));
+    engine::wake_voice_engine();
     modules::circle_search::sync_with_settings(&normalized, true);
     modules::scrcpy::sync_with_settings(&normalized);
 

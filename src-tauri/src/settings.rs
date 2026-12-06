@@ -44,7 +44,7 @@ pub const MODULE_KEYS: [&str; 4] = ["voice", "search", "companion", "scrcpy"];
 
 fn default_modules() -> HashMap<String, ModuleState> {
     let mut map = HashMap::new();
-    map.insert("voice".to_string(), ModuleState { enabled: true });
+    map.insert("voice".to_string(), ModuleState { enabled: false });
     map.insert("search".to_string(), ModuleState { enabled: true });
     map.insert("companion".to_string(), ModuleState { enabled: true });
     map.insert("scrcpy".to_string(), ModuleState { enabled: false });
@@ -103,12 +103,8 @@ pub struct CompanionConfig {
     pub voice_relay: bool,
     #[serde(default = "default_true")]
     pub touchpad: bool,
-    #[serde(default = "default_true")]
-    pub inertia_scrolling: bool,
     #[serde(default = "default_sensitivity")]
     pub sensitivity: f32,
-    #[serde(default = "default_true")]
-    pub show_on_island: bool,
     #[serde(default)]
     pub remote_terminal: bool,
     #[serde(default)]
@@ -124,9 +120,7 @@ impl Default for CompanionConfig {
         Self {
             voice_relay: true,
             touchpad: true,
-            inertia_scrolling: true,
             sensitivity: 1.2,
-            show_on_island: true,
             remote_terminal: false,
             paired_device: None,
             auth_token: None,
@@ -138,10 +132,9 @@ impl Default for CompanionConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AuraSettings {
-    #[serde(default)]
-    pub setup_completed: bool,
     pub wake_word: String,
-    pub corner_pill: bool,
+    #[serde(default = "default_true")]
+    pub voice_animations: bool,
     #[serde(default)]
     pub show_on_island: bool,
     pub launch_at_login: bool,
@@ -179,7 +172,8 @@ impl AuraSettings {
     pub fn normalize(&mut self) {
         self.modules.retain(|k, _| MODULE_KEYS.contains(&k.as_str()));
         for k in MODULE_KEYS {
-            self.modules.entry(k.to_string()).or_insert_with(|| ModuleState { enabled: k != "scrcpy" });
+            let enabled = matches!(k, "search" | "companion");
+            self.modules.entry(k.to_string()).or_insert_with(|| ModuleState { enabled });
         }
         if self.circle_search.hotkey.trim().is_empty() {
             self.circle_search.hotkey = default_cs_hotkey();
@@ -199,9 +193,6 @@ impl AuraSettings {
         ) {
             self.circle_search.translate_mode = default_cs_translate_mode();
         }
-        if self.show_on_island && self.corner_pill {
-            self.corner_pill = false;
-        }
         if self.companion.sensitivity <= 0.1 || self.companion.sensitivity > 5.0 {
             self.companion.sensitivity = default_sensitivity();
         }
@@ -218,9 +209,8 @@ impl AuraSettings {
 impl Default for AuraSettings {
     fn default() -> Self {
         Self {
-            setup_completed: false,
             wake_word: "hey google".to_string(),
-            corner_pill: true,
+            voice_animations: true,
             show_on_island: false,
             launch_at_login: false,
             auto_updater: true,
@@ -394,16 +384,18 @@ mod tests {
 
         for k in MODULE_KEYS {
             assert!(!s.module_should_run_now_with(k, true, false));
-            let expected = k != "scrcpy";
+            let expected = matches!(k, "search" | "companion");
             assert_eq!(s.module_should_run_now_with(k, false, false), expected);
         }
 
         s.launch_at_login = true;
         s.normalize();
 
-        // At PC boot with master launch_at_login enabled: all enabled sections run
+        // At PC boot with master launch_at_login enabled: default-enabled sections run, voice/scrcpy stay off
         assert!(s.module_should_run_now_with("search", true, false));
-        assert!(s.module_should_run_now_with("voice", true, false));
+        assert!(s.module_should_run_now_with("companion", true, false));
+        assert!(!s.module_should_run_now_with("voice", true, false));
+        assert!(!s.module_should_run_now_with("scrcpy", true, false));
 
         // Disabling a section blocks its startup both at boot and after unlock
         s.modules.get_mut("search").unwrap().enabled = false;
@@ -411,7 +403,8 @@ mod tests {
         assert!(!s.module_should_run_now_with("search", false, false));
         assert!(!s.module_should_run_now_with("search", true, true));
 
-        // Enabling after unlock still runs enabled sections
+        // Enabling voice manually allows it to run
+        s.modules.get_mut("voice").unwrap().enabled = true;
         assert!(s.module_should_run_now_with("voice", true, true));
 
         assert_eq!(s.circle_search.translate_mode, "in_place");
@@ -431,7 +424,7 @@ mod tests {
         existing.companion.pairing_code = Some("123456".to_string());
 
         let mut incoming = AuraSettings {
-            corner_pill: false,
+            voice_animations: false,
             ..Default::default()
         };
         incoming.preserve_companion_secrets(&existing);
@@ -440,7 +433,7 @@ mod tests {
         assert_eq!(incoming.companion.auth_token.as_deref(), Some("secret-token"));
         assert_eq!(incoming.companion.paired_device.as_deref(), Some("Pixel 9"));
         assert_eq!(incoming.companion.pairing_code.as_deref(), Some("123456"));
-        assert!(!incoming.corner_pill);
+        assert!(!incoming.voice_animations);
     }
 
     #[test]
@@ -486,7 +479,6 @@ mod tests {
         assert!(!parsed.modules.contains_key("gamepad"));
         assert!(!parsed.modules.contains_key("ai"));
         assert_eq!(parsed.modules.len(), 4);
-        assert!(parsed.module_enabled("voice"));
         assert!(parsed.module_enabled("companion"));
     }
 }

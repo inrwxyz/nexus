@@ -82,12 +82,15 @@ function resetVoiceLogIfIdle(): void {
 }
 
 function syncVoiceCapsules(): void {
-  const cornerOn = Boolean($<HTMLInputElement>('#toggle-corner')?.checked);
+  const animOn = Boolean($<HTMLInputElement>('#toggle-voice-anim')?.checked);
   const islandOn = Boolean($<HTMLInputElement>('#toggle-island')?.checked);
   const updaterOn = Boolean($<HTMLInputElement>('#toggle-updater')?.checked);
 
-  $('#cap-corner')?.classList.toggle('on', cornerOn || islandOn);
-  setText('cap-corner-v', islandOn ? 'Inex Island' : cornerOn ? 'On' : 'Off');
+  const rowIsland = $('#row-voice-island');
+  if (rowIsland) rowIsland.hidden = !animOn;
+
+  $('#cap-anim')?.classList.toggle('on', animOn);
+  setText('cap-anim-v', !animOn ? 'Off' : islandOn ? 'Dynamic Notch' : 'On');
 
   $('#cap-updater')?.classList.toggle('on', updaterOn);
   setText('cap-updater-v', updaterOn ? 'On' : 'Off');
@@ -104,7 +107,7 @@ function cycleWakeWord(dir: number): void {
 
 export function initVoiceFeature(): void {
   const selWake = $<HTMLSelectElement>('#sel-wakeword');
-  const toggleCorner = $<HTMLInputElement>('#toggle-corner');
+  const toggleAnim = $<HTMLInputElement>('#toggle-voice-anim');
   const toggleIsland = $<HTMLInputElement>('#toggle-island');
   const toggleUpdater = $<HTMLInputElement>('#toggle-updater');
 
@@ -125,12 +128,9 @@ export function initVoiceFeature(): void {
     void saveSettings();
   });
 
-  toggleCorner?.addEventListener('change', () => {
-    if (toggleCorner.checked && toggleIsland) {
-      toggleIsland.checked = false;
-    }
+  toggleAnim?.addEventListener('change', () => {
     syncVoiceCapsules();
-    void saveSettings(`Corner Pill ${toggleCorner.checked ? 'on' : 'off'}`);
+    void saveSettings(`Voice animations ${toggleAnim.checked ? 'on' : 'off'}`);
   });
 
   toggleIsland?.addEventListener('change', async () => {
@@ -144,16 +144,15 @@ export function initVoiceFeature(): void {
       if (!installed) {
         toggleIsland.checked = false;
         syncVoiceCapsules();
-        showToast('Inex Island is not installed');
+        showToast('Dynamic Notch is not installed');
         return;
       }
-      if (toggleCorner) toggleCorner.checked = false;
     }
     syncVoiceCapsules();
-    void saveSettings(`Inex Island display ${toggleIsland.checked ? 'on' : 'off'}`);
+    void saveSettings(`Dynamic Notch display ${toggleIsland.checked ? 'on' : 'off'}`);
   });
 
-  $('#cap-corner')?.addEventListener('click', () => toggleCorner?.click());
+  $('#cap-anim')?.addEventListener('click', () => toggleAnim?.click());
   $('#cap-updater')?.addEventListener('click', () => toggleUpdater?.click());
   ['#cap-mic', '#btn-mute-home', '#btn-toggle-mic-voice'].forEach(sel => {
     $(sel)?.addEventListener('click', () => {

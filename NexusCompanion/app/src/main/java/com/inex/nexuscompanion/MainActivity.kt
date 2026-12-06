@@ -32,11 +32,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        CompanionNotification.update(applicationContext, store)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && store.isPaired && store.clipboardSync) {
+        if (hasFocus && store.isPaired) {
+            net.configure(store.ip, store.port, store.token, store.udpPort)
+            CompanionNotification.update(applicationContext, store)
             lifecycleScope.launch {
-                ClipboardSyncHelper.syncClipboardNow(applicationContext, store, net)
+                if (store.clipboardSync) {
+                    ClipboardSyncHelper.syncClipboardNow(applicationContext, store, net)
+                }
+                if (store.shareWallpaper) {
+                    WallpaperSyncHelper.syncIfEnabled(applicationContext, store, net)
+                }
             }
         }
     }

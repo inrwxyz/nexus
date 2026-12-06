@@ -1,6 +1,6 @@
 //! Windows Win32 per-pixel-alpha overlay host for the Corner Assistant Pill.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -8,10 +8,10 @@ use super::renderer::{
     ease_out_back, label_for, render_frame, smoothstep, Canvas, TextBitmap, FONT_PX, MARGIN, PH,
     PW, WIN_H, WIN_W,
 };
-use super::{PillShared, PillState};
+use super::{PillSignal, PillState};
 
 #[cfg(target_os = "windows")]
-pub fn spawn_pill_window(shared: Arc<Mutex<PillShared>>) {
+pub fn spawn_pill_window(shared: Arc<PillSignal>) {
     thread::spawn(move || unsafe { pill_thread(shared) });
 }
 
@@ -87,7 +87,7 @@ pub fn compute_pill_origin(
 }
 
 #[cfg(target_os = "windows")]
-unsafe fn pill_thread(shared: Arc<Mutex<PillShared>>) {
+unsafe fn pill_thread(shared: Arc<PillSignal>) {
     use windows_sys::Win32::Foundation::{POINT, RECT, SIZE};
     use windows_sys::Win32::Graphics::Gdi::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -199,7 +199,7 @@ unsafe fn pill_thread(shared: Arc<Mutex<PillShared>>) {
         last = now;
 
         let cur = {
-            let mut sh = shared.lock().unwrap();
+            let mut sh = shared.data.lock().unwrap();
             sh.dirty = false;
             sh.state.clone()
         };
@@ -235,7 +235,12 @@ unsafe fn pill_thread(shared: Arc<Mutex<PillShared>>) {
                 ShowWindow(hwnd, SW_HIDE);
                 visible = false;
             }
-            thread::sleep(Duration::from_millis(30));
+            // Zero-polling idle wait: sleep in OS kernel until Pill state changes.
+            let mut sh = shared.data.lock().unwrap();
+            while matches!(sh.state, PillState::Hidden) {
+                sh = shared.wake.wait(sh).unwrap();
+            }
+            last = Instant::now();
             continue;
         }
 

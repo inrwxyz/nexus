@@ -1,19 +1,29 @@
 package com.inex.nexuscompanion
 
+import android.Manifest
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.WallpaperManager
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -22,7 +32,10 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Patterns
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -206,18 +219,155 @@ object ClipboardSyncHelper {
 }
 
 /**
- * Zero-notification, 100% idle/event-driven background service bound by Android Accessibility.
+ * Single clean Phone-Link-style status notification showing that the phone is connected to the PC.
+ * Users can mute/hide its low-importance channel in Android notification settings if desired.
+ */
+object CompanionNotification {
+    private const val CHANNEL_ID = "nexus_connection"
+    private const val NOTIF_ID = 4107
+
+    fun update(ctx: Context, store: Store) {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (!store.isPaired) {
+            nm.cancel(NOTIF_ID)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(
+                CHANNEL_ID,
+                "PC Connection",
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "Shows when Nexus Companion is connected to your PC"
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(ch)
+        }
+
+        val openIntent = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            ctx,
+            0,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val pc = store.pcName.ifBlank { "Windows PC" }
+        val notif = NotificationCompat.Builder(ctx, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_nexus_logo)
+            .setContentTitle("Nexus Companion")
+            .setContentText("Connected to $pc")
+            .setOngoing(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setContentIntent(pi)
+            .build()
+        try {
+            nm.notify(NOTIF_ID, notif)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun cancel(ctx: Context) {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        nm.cancel(NOTIF_ID)
+    }
+}
+
+/**
+ * Optional wallpaper thumbnail uploader for the PC Phone Link pairing card.
+ * Never prompts or runs unless the user explicitly enables it in Settings.
+ */
+object WallpaperSyncHelper {
+    fun hasPermission(ctx: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return Environment.isExternalStorageManager()
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_IMAGES) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+        return ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    suspend fun syncIfEnabled(ctx: Context, store: Store, net: Net, force: Boolean = false): Boolean {
+        if (!store.isPaired || !store.shareWallpaper) return false
+        val bytes = try {
+            val wm = WallpaperManager.getInstance(ctx)
+            val d = wm.drawable ?: return false
+            val src = if (d is BitmapDrawable && d.bitmap != null && !d.bitmap.isRecycled) {
+                d.bitmap
+            } else {
+                val w = d.intrinsicWidth.coerceIn(64, 360)
+                val h = d.intrinsicHeight.coerceIn(64, 720)
+                Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { bmp ->
+                    val c = Canvas(bmp)
+                    d.setBounds(0, 0, c.width, c.height)
+                    d.draw(c)
+                }
+            }
+            val maxW = 180
+            val tw = src.width.coerceAtMost(maxW).coerceAtLeast(1)
+            val th = ((src.height.toFloat() / src.width.coerceAtLeast(1)) * tw).toInt().coerceAtLeast(1)
+            val scaled = if (src.width > maxW) Bitmap.createScaledBitmap(src, tw, th, true) else src
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            if (scaled !== src) scaled.recycle()
+            out.toByteArray()
+        } catch (_: SecurityException) {
+            return false
+        } catch (_: Exception) {
+            return false
+        }
+
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+        if (!force && digest == store.lastWallpaperHash) return true
+        if (net.pushWallpaperJpeg(bytes)) {
+            store.lastWallpaperHash = digest
+            return true
+        }
+        return false
+    }
+}
+
+/**
+ * Event-driven background service bound by Android Accessibility.
  * Sleeps with 0 CPU/timers until a UI copy event or screenshot MediaStore update occurs.
  */
 class ClipboardAccessibilityService : AccessibilityService() {
     companion object {
         fun isEnabled(ctx: Context): Boolean {
-            val expected = ComponentName(ctx, ClipboardAccessibilityService::class.java).flattenToString()
+            val am = ctx.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+            if (am != null) {
+                val list = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                val cls = ClipboardAccessibilityService::class.java.name
+                if (list.any {
+                        val si = it.resolveInfo?.serviceInfo
+                        si != null && si.packageName == ctx.packageName && si.name == cls
+                    }
+                ) {
+                    return true
+                }
+            }
+            val cn = ComponentName(ctx, ClipboardAccessibilityService::class.java)
+            val full = cn.flattenToString()
+            val short = cn.flattenToShortString()
             val enabled = Settings.Secure.getString(
                 ctx.contentResolver,
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
             ) ?: return false
-            return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+            return enabled.split(':').any {
+                it.equals(full, ignoreCase = true) || it.equals(short, ignoreCase = true)
+            }
         }
     }
 
@@ -251,6 +401,7 @@ class ClipboardAccessibilityService : AccessibilityService() {
         store = Store(this)
         net = Net()
         startEpochSec = System.currentTimeMillis() / 1000L
+        CompanionNotification.update(this, store)
 
         cm = (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.also {
             it.addPrimaryClipChangedListener(clipListener)

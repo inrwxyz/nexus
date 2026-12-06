@@ -61,11 +61,10 @@ function findEdge() {
 }
 
 function installTauriMock() {
-  return ({ setupCompleted }) => {
+  return () => {
     let settingsState = {
-      setup_completed: setupCompleted,
       wake_word: 'hey google',
-      corner_pill: true,
+      voice_animations: true,
       show_on_island: false,
       launch_at_login: false,
       auto_updater: true,
@@ -85,10 +84,8 @@ function installTauriMock() {
       companion: {
         voice_relay: true,
         touchpad: true,
-        inertia_scrolling: true,
         remote_terminal: false,
         sensitivity: 1.2,
-        show_on_island: true,
         paired_device: 'RMX5070',
         auth_token: 'mock-token-123456',
         pairing_code: null,
@@ -181,7 +178,7 @@ async function run() {
     const ctx = await browser.newContext({ viewport: { width: 1100, height: 720 }, deviceScaleFactor: 1 });
     const page = await ctx.newPage();
     page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
-    await page.addInitScript(installTauriMock(), { setupCompleted: true });
+    await page.addInitScript(installTauriMock());
     await page.goto(`${baseUrl}/settings.html`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(350);
 
@@ -240,27 +237,6 @@ async function run() {
     await page.click('.mod[data-module="scrcpy"]');
     await page.waitForTimeout(250);
     results.push(comparePng('05_screen_mirror.png', await page.screenshot()));
-
-    // Functional check: First-run 4-module chooser activates only chosen modules
-    const ctxSetup = await browser.newContext({ viewport: { width: 1100, height: 720 }, deviceScaleFactor: 1 });
-    const setupPage = await ctxSetup.newPage();
-    setupPage.on('pageerror', e => errors.push(`setup pageerror: ${e.message}`));
-    await setupPage.addInitScript(installTauriMock(), { setupCompleted: false });
-    await setupPage.goto(`${baseUrl}/settings.html`, { waitUntil: 'domcontentloaded' });
-    await setupPage.waitForTimeout(300);
-
-    const modalVisible = await setupPage.isVisible('#setup-modal');
-    if (!modalVisible) throw new Error('Expected First-Run 4-Module Chooser modal to be visible');
-    const cardCount = await setupPage.locator('#setup-modal .setup-card').count();
-    if (cardCount !== 4) throw new Error(`Expected 4 module setup cards, found ${cardCount}`);
-    const setupCardsUniform = await setupPage.evaluate(() => {
-      const cards = Array.from(document.querySelectorAll('#setup-modal .setup-card')).map(el => {
-        const r = el.getBoundingClientRect();
-        return { w: Math.round(r.width), h: Math.round(r.height) };
-      });
-      return cards.length === 4 && cards.every(c => Math.abs(c.h - cards[0].h) <= 1 && Math.abs(c.w - cards[0].w) <= 1);
-    });
-    if (!setupCardsUniform) throw new Error('Expected all 4 setup-modal cards to have identical dimensions');
 
     if (captureMode) {
       console.log(`Captured ${results.length} views from ${targetSubdir}/ -> ${goldenDir}`);

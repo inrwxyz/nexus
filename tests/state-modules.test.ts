@@ -2,17 +2,19 @@ import { describe, expect, it } from 'vitest';
 import {
   MODULES,
   TOP_MOD_KEYS,
-  applyModuleSelection,
   migrateTabForModule,
   modState,
   resetUiStateToDefaults,
-  setupState,
 } from '../ui/js/core/state.js';
 import { firstEnabledModule } from '../ui/js/core/settings-store.js';
 
 describe('nexus 4-module state & phone-link structure', () => {
-  it('exposes exactly 4 top-level sidebar modules without removed ai or gamepad state', () => {
+  it('exposes exactly 4 top-level sidebar modules with voice and scrcpy off by default', () => {
     expect(TOP_MOD_KEYS).toEqual(['voice', 'search', 'companion', 'scrcpy']);
+    expect(MODULES.voice.defaultOn).toBe(false);
+    expect(MODULES.search.defaultOn).toBe(true);
+    expect(MODULES.companion.defaultOn).toBe(true);
+    expect(MODULES.scrcpy.defaultOn).toBe(false);
     expect(MODULES.voice.tabs.map(([id]) => id)).toEqual([
       'home',
       'voice',
@@ -30,24 +32,17 @@ describe('nexus 4-module state & phone-link structure', () => {
     expect('ai' in modState).toBe(false);
   });
 
-  it('enables only chosen modules on first-run selection and disables unselected ones', () => {
+  it('restores default module states cleanly on reset', () => {
+    modState.voice.enabled = true;
+    modState.scrcpy.enabled = true;
+    modState.search.enabled = false;
     resetUiStateToDefaults();
-    applyModuleSelection(['search']);
 
-    expect(setupState.completed).toBe(true);
-    expect(modState.search.enabled).toBe(true);
     expect(modState.voice.enabled).toBe(false);
-    expect(modState.companion.enabled).toBe(false);
     expect(modState.scrcpy.enabled).toBe(false);
-    expect(firstEnabledModule(modState)).toBe('search');
-  });
-
-  it('enables only companion and scrcpy when selected in setup', () => {
-    applyModuleSelection(['companion', 'scrcpy']);
+    expect(modState.search.enabled).toBe(true);
     expect(modState.companion.enabled).toBe(true);
-    expect(modState.scrcpy.enabled).toBe(true);
-    expect(modState.voice.enabled).toBe(false);
-    expect(modState.search.enabled).toBe(false);
+    expect(firstEnabledModule(modState)).toBe('search');
   });
 
   it('migrates removed ai and gamepad persisted tabs to valid defaults', () => {

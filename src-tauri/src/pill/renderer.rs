@@ -221,8 +221,8 @@ pub(crate) fn render_frame(
         |px, py| sd_round_rect(px, py, cx, cy, hx, hy, r),
         |_, py| {
             let k = ((py - oy) / PH).clamp(0.0, 1.0);
-            let v = lerp(0x30 as f32, 0x1e as f32, k) / 255.0;
-            ([v, v, v + 0.004], 0.60 * vis)
+            let v = lerp(0x10 as f32, 0x06 as f32, k) / 255.0;
+            ([v, v, v + 0.004], 0.94 * vis)
         },
     );
 

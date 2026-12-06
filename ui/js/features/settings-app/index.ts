@@ -1,11 +1,8 @@
-import type { TopModuleKey } from '../../../types/models.js';
-import { $, $$ } from '../../core/dom.js';
-import { on } from '../../core/bus.js';
+import { $ } from '../../core/dom.js';
 import { invoke, listen } from '../../core/tauri.js';
-import { applyModuleSelection, resetUiStateToDefaults, setupState } from '../../core/state.js';
+import { resetUiStateToDefaults } from '../../core/state.js';
 import { applyTheme } from '../../core/theme.js';
-import { firstEnabledModule, saveSettings, syncAllUI } from '../../core/settings-store.js';
-import { showModule } from '../../core/navigation.js';
+import { saveSettings, syncAllUI } from '../../core/settings-store.js';
 
 interface UpdateCheckResult {
   available: boolean;
@@ -32,7 +29,7 @@ function initResetControl(): void {
     if (label) label.textContent = 'Reset App';
     if (sub) {
       sub.textContent =
-        'Restores wake word, corner pill, startup, update and module options, and the Dark theme.';
+        'Restores wake word, animations, startup, update and module options, and the Dark theme.';
     }
     if (resetTimer !== undefined) {
       clearTimeout(resetTimer);
@@ -55,13 +52,13 @@ function initResetControl(): void {
     resetUiStateToDefaults();
 
     const selWake = $<HTMLSelectElement>('#sel-wakeword');
-    const tCorner = $<HTMLInputElement>('#toggle-corner');
+    const tAnim = $<HTMLInputElement>('#toggle-voice-anim');
     const tIsland = $<HTMLInputElement>('#toggle-island');
     const tStartup = $<HTMLInputElement>('#toggle-startup');
     const tUpdater = $<HTMLInputElement>('#toggle-updater');
 
     if (selWake) selWake.value = 'hey google';
-    if (tCorner) tCorner.checked = true;
+    if (tAnim) tAnim.checked = true;
     if (tIsland) tIsland.checked = false;
     if (tStartup) tStartup.checked = false;
     if (tUpdater) tUpdater.checked = true;
@@ -142,61 +139,6 @@ function initUpdaterControl(): void {
   });
 }
 
-function initFirstRunSetup(): void {
-  const modal = $('#setup-modal');
-  const finishBtn = $<HTMLButtonElement>('#btn-setup-finish');
-  const skipBtn = $<HTMLButtonElement>('#btn-setup-enable-all');
-  if (!modal || !finishBtn) return;
-
-  const getChecked = (): TopModuleKey[] =>
-    $$<HTMLInputElement>('.setup-mod-check:checked', modal)
-      .map(el => el.value as TopModuleKey);
-
-  const syncFinishState = (): void => {
-    const selected = getChecked();
-    finishBtn.textContent =
-      selected.length === 0
-        ? 'Continue with all modules paused'
-        : `Start with ${selected.length} module${selected.length > 1 ? 's' : ''}`;
-  };
-
-  const syncModalVisibility = (): void => {
-    modal.hidden = setupState.completed;
-    if (!setupState.completed) syncFinishState();
-  };
-
-  $$<HTMLLabelElement>('.setup-card', modal).forEach(card => {
-    const cb = $<HTMLInputElement>('.setup-mod-check', card);
-    cb?.addEventListener('change', () => {
-      card.classList.toggle('selected', cb.checked);
-      syncFinishState();
-    });
-  });
-
-  const completeWith = async (chosen: TopModuleKey[]): Promise<void> => {
-    applyModuleSelection(chosen);
-    modal.hidden = true;
-    if (chosen.length > 0) {
-      showModule(firstEnabledModule({ [chosen[0]]: { enabled: true } }));
-    }
-    syncAllUI();
-    await saveSettings(
-      chosen.length ? `Enabled ${chosen.length} Nexus module(s)` : 'All modules paused — enable any in sidebar'
-    );
-  };
-
-  finishBtn.addEventListener('click', () => {
-    void completeWith(getChecked());
-  });
-
-  skipBtn?.addEventListener('click', () => {
-    void completeWith(['voice', 'search', 'companion', 'scrcpy']);
-  });
-
-  on('settings:sync', syncModalVisibility);
-  syncModalVisibility();
-}
-
 export function initSettingsAppFeature(): void {
   [$<HTMLInputElement>('#toggle-startup'), $<HTMLInputElement>('#toggle-updater')].forEach(el => {
     el?.addEventListener('change', () => {
@@ -211,5 +153,4 @@ export function initSettingsAppFeature(): void {
 
   initResetControl();
   initUpdaterControl();
-  initFirstRunSetup();
 }

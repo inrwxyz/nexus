@@ -133,7 +133,7 @@ pub fn start_trackpad_listener(settings_state: Arc<Mutex<AuraSettings>>) {
 
                 if has_inertia {
                     let settings = inertia_settings.lock().unwrap();
-                    if settings.companion.inertia_scrolling {
+                    if settings.companion.touchpad {
                         let step_y = (vy * 0.3).round() as i32;
                         let step_x = (vx * 0.3).round() as i32;
                         if step_y != 0 || step_x != 0 {

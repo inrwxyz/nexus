@@ -62,7 +62,7 @@
         </div>
         <div class="capsules">
           <button class="cap on" id="cap-mic" type="button" title="Mute/Unmute Microphone"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg><span class="led"></span><b>Mic</b><small id="cap-mic-v">Active</small></button>
-          <button class="cap" id="cap-corner" type="button" title="Toggle Corner Pill"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="12" y="14" width="6" height="3" rx="1.5"/></svg><span class="led"></span><b>Corner</b><small id="cap-corner-v">On</small></button>
+          <button class="cap" id="cap-anim" type="button" title="Toggle Voice Animations"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="10" rx="5"/><circle cx="8" cy="12" r="2.2"/></svg><span class="led"></span><b>Animations</b><small id="cap-anim-v">On</small></button>
           <button class="cap" id="cap-updater" type="button" title="Toggle Auto Updates"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-15.5-6.2L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.2L21 16"/><path d="M16 16h5v5"/></svg><span class="led"></span><b>Updates</b><small id="cap-updater-v">On</small></button>
         </div>
       </section>
@@ -94,11 +94,11 @@
 
       <!-- ═ VOICE · System ═ -->
       <section id="page-voice-system" class="page-section split">
-        <aside class="side"><div class="kicker">02</div><h1>Sys<em>tem</em></h1><p>The corner pill and turning Voice on or off.</p></aside>
+        <aside class="side"><div class="kicker">02</div><h1>Sys<em>tem</em></h1><p>Status animations and turning Voice on or off.</p></aside>
         <div class="main"><div class="sheet">
-          <div class="row"><div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="3"/></svg></div><div class="row-text"><div class="row-label">Corner Assistant Pill</div><div class="row-sub">Floating bottom-right ambient voice assistant overlay</div></div></div>
-            <div class="row-ctrl"><label class="switch"><input type="checkbox" id="toggle-corner" checked /><span class="slider"></span></label></div></div>
-          <div class="row"><div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="6"/><circle cx="8" cy="12" r="2.5"/></svg></div><div class="row-text"><div class="row-label">Show Status on Inex Island</div><div class="row-sub">Display voice status (wake, thinking, done) on Inex Island (disables Corner Pill)</div></div></div>
+          <div class="row"><div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="12" y="14" width="6" height="3" rx="1.5"/></svg></div><div class="row-text"><div class="row-label">Animations</div><div class="row-sub">Show bottom-right voice status pill above taskbar</div></div></div>
+            <div class="row-ctrl"><label class="switch"><input type="checkbox" id="toggle-voice-anim" checked /><span class="slider"></span></label></div></div>
+          <div class="row" id="row-voice-island"><div class="row-left"><div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="6"/><circle cx="8" cy="12" r="2.5"/></svg></div><div class="row-text"><div class="row-label">Show on Dynamic Notch</div><div class="row-sub">Send voice animations to Dynamic Notch instead of bottom pill</div></div></div>
             <div class="row-ctrl"><label class="switch"><input type="checkbox" id="toggle-island" /><span class="slider"></span></label></div></div>
           <div class="sheet-label">Module</div>
           <div id="sys-voice"></div>
@@ -144,10 +144,15 @@
 
             <div class="row" id="row-comp-paired" hidden>
               <div class="row-left">
-                <div class="ico on"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>
+                <div class="comp-phone-frame" id="comp-phone-frame" aria-hidden="true">
+                  <div class="comp-phone-screen">
+                    <img id="comp-phone-wallpaper" class="comp-phone-wallpaper" alt="" hidden />
+                    <span class="comp-phone-cam"></span>
+                  </div>
+                </div>
                 <div class="row-text">
                   <div class="row-label" id="comp-device-label">Paired Device</div>
-                  <div class="row-sub" id="comp-device-sub">Connected</div>
+                  <div class="row-sub comp-device-status" id="comp-device-sub"><i class="comp-online-dot"></i>Connected</div>
                 </div>
               </div>
               <div class="row-ctrl row-ctrl-inline">
@@ -176,35 +181,13 @@
 
             <div class="row">
               <div class="row-left">
-                <div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="6"/><circle cx="8" cy="12" r="2.5"/></svg></div>
-                <div class="row-text">
-                  <div class="row-label">Show Phone Commands on Island</div>
-                  <div class="row-sub">Display Inex Island animation when phone triggers commands</div>
-                </div>
-              </div>
-              <div class="row-ctrl"><label class="switch"><input type="checkbox" id="toggle-comp-island" checked /><span class="slider"></span></label></div>
-            </div>
-
-            <div class="row">
-              <div class="row-left">
                 <div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></div>
                 <div class="row-text">
                   <div class="row-label">Wireless Trackpad (120Hz)</div>
-                  <div class="row-sub">Stream sub-pixel cursor movement and Mac multi-touch gestures over UDP</div>
+                  <div class="row-sub">Smooth 120Hz cursor, multi-touch gestures &amp; automatic momentum scrolling</div>
                 </div>
               </div>
               <div class="row-ctrl"><label class="switch"><input type="checkbox" id="toggle-comp-trackpad" checked /><span class="slider"></span></label></div>
-            </div>
-
-            <div class="row">
-              <div class="row-left">
-                <div class="ico"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></div>
-                <div class="row-text">
-                  <div class="row-label">Inertia Momentum Scrolling</div>
-                  <div class="row-sub">Smooth macOS-style velocity decay when releasing two-finger scroll</div>
-                </div>
-              </div>
-              <div class="row-ctrl"><label class="switch"><input type="checkbox" id="toggle-comp-inertia" checked /><span class="slider"></span></label></div>
             </div>
 
             <div class="row">
@@ -284,7 +267,7 @@
       <section id="page-settings-reset" class="page-section split">
         <aside class="side"><div class="kicker">04</div><h1>Reset<br><em>app</em></h1><p>Put every Nexus setting back to its default.</p></aside>
         <div class="main"><div class="sheet">
-          <div class="row row-action" id="btn-reset-app"><div class="row-left"><div class="ico ico-danger"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 3v6h6"/></svg></div><div class="row-text"><div class="row-label" id="reset-label">Reset App</div><div class="row-sub" id="reset-sub">Restores wake word, corner pill, startup, update and module options, and the Dark theme.</div></div></div><div class="row-arrow"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div></div>
+          <div class="row row-action" id="btn-reset-app"><div class="row-left"><div class="ico ico-danger"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 3v6h6"/></svg></div><div class="row-text"><div class="row-label" id="reset-label">Reset App</div><div class="row-sub" id="reset-sub">Restores wake word, animations, startup, update and module options, and the Dark theme.</div></div></div><div class="row-arrow"><svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div></div>
         </div></div>
       </section>
 
@@ -375,46 +358,6 @@
   </div>
 </div>
 
-<div class="comp-modal-backdrop" id="setup-modal" hidden>
-  <div class="comp-modal setup-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title">
-    <div class="comp-modal-head">
-      <div class="comp-modal-ico"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></div>
-      <div>
-        <h2 id="setup-title">Choose Your Nexus Modules</h2>
-        <p class="comp-modal-tag">Only selected modules stay active — unchecked ones use zero CPU and zero background threads</p>
-      </div>
-    </div>
-    <div class="comp-modal-body">
-      <div class="setup-grid">
-        <label class="setup-card selected">
-          <input type="checkbox" class="setup-mod-check" value="voice" checked />
-          <span class="setup-card-title">Voice Command</span>
-          <span class="setup-card-sub">Hands-free wake word, app launcher, window &amp; media control</span>
-        </label>
-        <label class="setup-card selected">
-          <input type="checkbox" class="setup-mod-check" value="search" checked />
-          <span class="setup-card-title">Circle to Search</span>
-          <span class="setup-card-sub">Freeze any screen region for offline OCR, translate, Lens &amp; music ID</span>
-        </label>
-        <label class="setup-card selected">
-          <input type="checkbox" class="setup-mod-check" value="companion" checked />
-          <span class="setup-card-title">Phone Link</span>
-          <span class="setup-card-sub">Wireless 120Hz trackpad, clipboard sync, voice relay &amp; PC controls</span>
-        </label>
-        <label class="setup-card">
-          <input type="checkbox" class="setup-mod-check" value="scrcpy" />
-          <span class="setup-card-title">Screen Mirror</span>
-          <span class="setup-card-sub">Mirror and control your Android phone over USB or Wi-Fi ADB</span>
-        </label>
-      </div>
-    </div>
-    <div class="comp-modal-foot">
-      <button type="button" class="btn" id="btn-setup-enable-all">Enable All</button>
-      <button type="button" class="btn setup-btn-primary" id="btn-setup-finish">Start with 3 modules</button>
-    </div>
-  </div>
-</div>
-
 <div class="comp-modal-backdrop" id="comp-term-modal" hidden>
   <div class="comp-modal" role="dialog" aria-modal="true" aria-labelledby="comp-term-title">
     <div class="comp-modal-head">
@@ -438,33 +381,6 @@
     <div class="comp-modal-foot">
       <button type="button" class="btn" id="btn-term-cancel">Cancel</button>
       <button type="button" class="btn btn-danger" id="btn-term-grant" disabled>Grant Terminal Access</button>
-    </div>
-  </div>
-</div>
-
-<div class="comp-modal-backdrop" id="ai-term-modal" hidden>
-  <div class="comp-modal" role="dialog" aria-modal="true" aria-labelledby="ai-term-title">
-    <div class="comp-modal-head">
-      <div class="comp-modal-ico"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></div>
-      <div>
-        <h2 id="ai-term-title">AI Terminal Proposal Policy</h2>
-        <p class="comp-modal-tag">Strict Opt-In · Manual UI Approval Required</p>
-      </div>
-    </div>
-    <div class="comp-modal-body">
-      <p>Enabling <b>Allow AI Terminal Proposals</b> lets Nexus AI suggest single-line Windows PowerShell commands when fast local commands cannot handle a request.</p>
-      <ul class="comp-modal-list">
-        <li>Destructive commands (delete, format, registry deletion, diskpart) are strictly blocked.</li>
-        <li>AI can NEVER auto-execute shell commands from voice alone — every suggested command waits in <b>AI &amp; Keys</b> until you review it and click <b>Run</b>.</li>
-      </ul>
-      <label class="comp-modal-check">
-        <input type="checkbox" id="ai-term-ack" />
-        <span>I understand that I review and approve every command myself, and hold sole responsibility for anything executed.</span>
-      </label>
-    </div>
-    <div class="comp-modal-foot">
-      <button type="button" class="btn" id="btn-ai-term-cancel">Cancel</button>
-      <button type="button" class="btn btn-danger" id="btn-ai-term-grant" disabled>Enable Proposals</button>
     </div>
   </div>
 </div>

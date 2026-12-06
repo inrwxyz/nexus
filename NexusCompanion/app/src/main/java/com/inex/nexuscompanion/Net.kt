@@ -297,6 +297,14 @@ fun up(btn: String) = udp("{\"token\":\"$token\",\"type\":\"up\",\"btn\":\"$btn\
         return r.code == 200 && r.json?.optString("status") == "ok"
     }
 
+    /** Push scaled JPEG wallpaper thumbnail for the PC Phone Link pairing card. */
+    suspend fun pushWallpaperJpeg(jpegBytes: ByteArray): Boolean {
+        if (token.isEmpty() || jpegBytes.isEmpty()) return false
+        val r = httpBytes(ip, port, "POST", "/api/companion/wallpaper", "image/jpeg", jpegBytes, token, readMs = 8000) ?: return false
+        if (r.code == 401) { fireUnauthorized(); return false }
+        return r.code == 200 && r.json?.optString("status") == "ok"
+    }
+
     /** Wake-on-LAN magic packet: 6x0xFF + 16xMAC. */
     suspend fun wake(mac: String, hostIp: String): Boolean = withContext(Dispatchers.IO) {
         try {

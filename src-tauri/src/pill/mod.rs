@@ -1,9 +1,9 @@
-//! Corner Assistant Pill: floating graphite glass status pill with per-pixel alpha.
+//! Floating bottom-right OLED status pill with per-pixel alpha and zero-polling Condvar wake.
 
 mod renderer;
 mod win32;
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -24,17 +24,25 @@ pub struct PillShared {
     pub dirty: bool,
 }
 
+pub struct PillSignal {
+    pub data: Mutex<PillShared>,
+    pub wake: Condvar,
+}
+
 pub struct CornerPill {
-    pub shared: Arc<Mutex<PillShared>>,
+    pub shared: Arc<PillSignal>,
 }
 
 impl CornerPill {
     pub fn new() -> Self {
         Self {
-            shared: Arc::new(Mutex::new(PillShared {
-                state: PillState::Hidden,
-                dirty: false,
-            })),
+            shared: Arc::new(PillSignal {
+                data: Mutex::new(PillShared {
+                    state: PillState::Hidden,
+                    dirty: false,
+                }),
+                wake: Condvar::new(),
+            }),
         }
     }
 
@@ -43,10 +51,11 @@ impl CornerPill {
         let shared = self.shared.clone();
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(4200));
-            let mut s = shared.lock().unwrap();
+            let mut s = shared.data.lock().unwrap();
             if matches!(s.state, PillState::Listening) {
                 s.state = PillState::Hidden;
                 s.dirty = true;
+                shared.wake.notify_one();
             }
         });
     }
@@ -60,10 +69,11 @@ impl CornerPill {
         let shared = self.shared.clone();
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(2400));
-            let mut s = shared.lock().unwrap();
+            let mut s = shared.data.lock().unwrap();
             if matches!(s.state, PillState::Action(..)) {
                 s.state = PillState::Hidden;
                 s.dirty = true;
+                shared.wake.notify_one();
             }
         });
     }
@@ -77,13 +87,14 @@ impl CornerPill {
     }
 
     fn set(&self, new_state: PillState) {
-        let mut s = self.shared.lock().unwrap();
+        let mut s = self.shared.data.lock().unwrap();
         if s.state == PillState::Quit && new_state != PillState::Quit {
             return;
         }
         if s.state != new_state {
             s.state = new_state;
             s.dirty = true;
+            self.shared.wake.notify_one();
         }
     }
 }

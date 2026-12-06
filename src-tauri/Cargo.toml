@@ -1,6 +1,6 @@
 [package]
 name = "nexus"
-version = "2.0.3"
+version = "2.0.4"
 description = "Nexus - Ambient Voice Automation"
 authors = ["inrwxyz"]
 edition = "2021"

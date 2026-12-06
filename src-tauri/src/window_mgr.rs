@@ -414,7 +414,7 @@ pub fn close_app(name: &str) -> bool {
     // Critical protection: NEVER close system core components
     let protected = [
         "explorer", "windows explorer", "file explorer", "file manager",
-        "nexus", "aura", "antigravity", "island", "inex island", "inex-island",
+        "nexus", "aura", "antigravity", "dynamic notch", "dynamic-notch", "island",
         "system", "svchost", "dwm", "csrss", "lsass", "winlogon", "services", "taskhostw",
     ];
     if protected.iter().any(|&p| q == p) {

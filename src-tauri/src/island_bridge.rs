@@ -11,7 +11,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 
-pub const PIPE_NAME: &str = r"\\.\pipe\InexIslandNexus";
+pub const PIPE_NAME: &str = r"\\.\pipe\DynamicNotchNexus";
 const MAX_QUEUE: usize = 64;
 const CONNECT_TIMEOUT_MS: u32 = 300;
 
@@ -36,31 +36,25 @@ fn next_ts() -> u64 {
     }
 }
 
-/// Check if Inex Island executable exists on disk.
-/// Mirrors Locker Pro's check across LocalAppData and ProgramFiles.
+/// Check once on user toggle if Dynamic Notch executable exists on disk.
 pub fn is_inex_island_installed() -> bool {
     let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
     if !local.is_empty() {
-        let p1 = PathBuf::from(&local).join("Inex Island").join("inex-island.exe");
-        let p2 = PathBuf::from(&local).join("InexIsland").join("inex-island.exe");
+        let p1 = PathBuf::from(&local).join("Dynamic Notch").join("dynamic-notch.exe");
+        let p2 = PathBuf::from(&local).join("DynamicNotch").join("dynamic-notch.exe");
         if p1.exists() || p2.exists() {
             return true;
         }
     }
     let prog = std::env::var("ProgramFiles").unwrap_or_default();
     if !prog.is_empty() {
-        let p3 = PathBuf::from(&prog).join("Inex Island").join("inex-island.exe");
-        let p4 = PathBuf::from(&prog).join("InexIsland").join("inex-island.exe");
+        let p3 = PathBuf::from(&prog).join("Dynamic Notch").join("dynamic-notch.exe");
+        let p4 = PathBuf::from(&prog).join("DynamicNotch").join("dynamic-notch.exe");
         if p3.exists() || p4.exists() {
             return true;
         }
     }
     false
-}
-
-/// Check if the `inex-island` process is actively running.
-pub fn is_inex_island_running() -> bool {
-    crate::is_process_running("inex-island")
 }
 
 fn to_u16_vec(s: &str) -> Vec<u16> {
@@ -71,42 +65,25 @@ fn get_sender() -> &'static SyncSender<(String, bool)> {
     SENDER.get_or_init(|| {
         let (tx, rx) = sync_channel::<(String, bool)>(MAX_QUEUE);
         std::thread::Builder::new()
-            .name("InexIslandBridge".to_string())
+            .name("DynamicNotchBridge".to_string())
             .spawn(move || worker_loop(rx))
-            .expect("Failed to spawn InexIslandBridge worker");
+            .expect("Failed to spawn DynamicNotchBridge worker");
         tx
     })
 }
 
 fn worker_loop(rx: Receiver<(String, bool)>) {
     let pipe_name_w = to_u16_vec(PIPE_NAME);
-    // Level updates arrive ~20x/s: a process scan per update would be wasteful, so their
-    // "is Island running" answer is reused for a moment. Every other event checks fresh.
-    let mut level_running = false;
-    let mut level_checked: Option<std::time::Instant> = None;
     while let Ok((json, is_level)) = rx.recv() {
-        // Discard immediately if Inex Island is not running to avoid hanging
-        let running = if is_level {
-            if level_checked.is_none_or(|t| t.elapsed() > Duration::from_millis(1500)) {
-                level_running = is_inex_island_running();
-                level_checked = Some(std::time::Instant::now());
-            }
-            level_running
-        } else {
-            is_inex_island_running()
-        };
-        if !running {
-            continue;
-        }
-
         let mut data = json.into_bytes();
         data.push(b'\n');
 
-        // Deliver with short timeout and retry
+        let wait_ms = if is_level { 25 } else { CONNECT_TIMEOUT_MS };
+        let attempts = if is_level { 1 } else { 2 };
         let mut delivered = false;
-        for _ in 0..2 {
+        for _ in 0..attempts {
             unsafe {
-                if WaitNamedPipeW(pipe_name_w.as_ptr(), CONNECT_TIMEOUT_MS) != 0 {
+                if WaitNamedPipeW(pipe_name_w.as_ptr(), wait_ms) != 0 {
                     let handle = CreateFileW(
                         pipe_name_w.as_ptr(),
                         GENERIC_WRITE,
@@ -132,7 +109,9 @@ fn worker_loop(rx: Receiver<(String, bool)>) {
                     }
                 }
             }
-            std::thread::sleep(Duration::from_millis(60));
+            if !is_level {
+                std::thread::sleep(Duration::from_millis(60));
+            }
         }
         // Small pacing gap after non-level events so Island's spawned pipe readers don't overtake each other.
         if delivered && !is_level {

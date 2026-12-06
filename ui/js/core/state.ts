@@ -16,7 +16,7 @@ export const MODULES: Record<TopModuleKey, ModuleMeta> = {
   voice: {
     name: 'Voice Command',
     sub: 'Voice',
-    defaultOn: true,
+    defaultOn: false,
     tabs: [
       ['home', 'Overview'],
       ['voice', 'Voice'],
@@ -60,8 +60,8 @@ export const TOP_MOD_KEYS = Object.keys(MODULES) as TopModuleKey[];
 
 export const DEFAULT_PREFS: Readonly<UiPrefs> = Object.freeze({
   theme: 'dark',
-  lastModule: 'voice',
-  lastTab: 'home',
+  lastModule: 'search',
+  lastTab: 'overview',
 });
 
 function loadPrefsRaw(): Partial<UiPrefs> & { lastModule?: string } {
@@ -85,7 +85,7 @@ const rawLastMod: string | undefined = rawPrefs.lastModule;
 const migratedLastModule: NavModuleKey =
   rawLastMod === 'settings' || (rawLastMod && rawLastMod in MODULES)
     ? (rawLastMod as NavModuleKey)
-    : 'voice';
+    : 'search';
 const migratedLastTab = migrateTabForModule(migratedLastModule, rawLastMod, rawPrefs.lastTab);
 
 export const prefs: UiPrefs = {
@@ -101,10 +101,6 @@ export function savePrefs(): void {
     /* ignore storage quota failures */
   }
 }
-
-export const setupState = {
-  completed: true,
-};
 
 /** Per-module enable state matching Rust `AuraSettings.modules`. */
 export const modState: Record<TopModuleKey, ModuleState> = {
@@ -130,31 +126,20 @@ export const compState: CompanionConfig = {
   pairing_code: null,
   pairing_url: '',
   voice_relay: true,
-  show_on_island: true,
   touchpad: true,
-  inertia_scrolling: true,
   remote_terminal: false,
   sensitivity: 1.2,
 };
 
 export const navState: { curModule: NavModuleKey; curTab: string } = {
   curModule: prefs.lastModule,
-  curTab: prefs.lastTab || 'home',
+  curTab: prefs.lastTab || 'overview',
 };
-
-export function applyModuleSelection(selected: ReadonlyArray<TopModuleKey>): void {
-  const chosen = new Set<TopModuleKey>(selected);
-  for (const key of TOP_MOD_KEYS) {
-    modState[key].enabled = chosen.has(key);
-  }
-  setupState.completed = true;
-}
 
 export function resetUiStateToDefaults(): void {
   for (const key of TOP_MOD_KEYS) {
     modState[key].enabled = MODULES[key].defaultOn;
   }
-  setupState.completed = true;
 
   csState.on_screen_trigger = false;
   csState.hotkey = 'Ctrl+Shift+S';
@@ -163,9 +148,7 @@ export function resetUiStateToDefaults(): void {
   csState.translate_mode = 'in_place';
 
   compState.voice_relay = true;
-  compState.show_on_island = true;
   compState.touchpad = true;
-  compState.inertia_scrolling = true;
   compState.remote_terminal = false;
   compState.sensitivity = 1.2;
 

@@ -1,6 +1,14 @@
-use std::sync::{atomic::Ordering, Arc, Mutex};
+use std::sync::{atomic::Ordering, Arc, Condvar, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
+
+static VOICE_WAKE: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
+
+/// Wakes the voice engine immediately when module state or boot unlock changes.
+pub fn wake_voice_engine() {
+    let _g = VOICE_WAKE.0.lock().unwrap();
+    VOICE_WAKE.1.notify_all();
+}
 
 use crate::app_launcher::scan_apps;
 use crate::executor::execute_command;
@@ -21,15 +29,15 @@ fn dispatch_heard_command(
     aliases: &mut std::collections::HashMap<String, String>,
     v: &voice::Voice,
     pill: &pill::CornerPill,
-    show_pill: bool,
-    island_enabled: bool,
+    use_pill: bool,
+    use_island: bool,
     app: &AppHandle,
 ) {
     let res = execute_command(raw_cmd, vocab, apps, aliases, Some(v));
     if res {
-        if island_enabled {
+        if use_island {
             island_bridge::notify_done(true);
-        } else if show_pill {
+        } else if use_pill {
             pill.show_action(raw_cmd, true);
         }
         let _ = app.emit(
@@ -43,9 +51,9 @@ fn dispatch_heard_command(
         return;
     }
 
-    if island_enabled {
+    if use_island {
         island_bridge::notify_done(false);
-    } else if show_pill {
+    } else if use_pill {
         pill.show_action(raw_cmd, false);
     }
     let _ = app.emit(
@@ -66,10 +74,11 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
 
     loop {
         // When Voice is turned OFF (or inactive during --silent PC boot), keep zero mic handles,
-        // zero CornerPill windows/threads, and minimal idle memory.
+        // zero CornerPill windows/threads, and zero idle wakeups via Condvar.
         while !settings_state.lock().unwrap().module_should_run_now("voice") {
             voice::set_listening_allowed(false);
-            std::thread::sleep(Duration::from_millis(300));
+            let g = VOICE_WAKE.0.lock().unwrap();
+            let _ = VOICE_WAKE.1.wait_timeout(g, Duration::from_secs(15));
         }
         voice::set_listening_allowed(true);
 
@@ -106,13 +115,10 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
                         continue;
                     }
 
-                    let (current_wake, pill_enabled, island_enabled) = {
+                    let (current_wake, anim_on, island_on) = {
                         let s = settings_state.lock().unwrap();
-
-                        (s.wake_word.clone(), s.corner_pill, s.show_on_island)
+                        (s.wake_word.clone(), s.voice_animations, s.show_on_island)
                     };
-
-                    let show_pill = pill_enabled && !island_enabled;
 
                     let matched_cmd = std::iter::once(raw)
                         .chain(heard.alternatives.iter().map(|s| s.trim()))
@@ -120,12 +126,17 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
                         .find_map(|cand| extract_command(cand, require_wake_word, &current_wake));
 
                     if let Some(cmd) = matched_cmd {
+                        // Zero runtime polling: routing follows the user's saved toggle directly.
+                        let use_island = anim_on && island_on;
+                        let use_pill = anim_on && !island_on;
+
                         if cmd.is_empty() {
                             sound::play_wake_chime();
 
-                            if island_enabled {
+                            if use_island {
                                 island_bridge::notify_wake();
-                            } else if show_pill {
+                                pill.hide();
+                            } else if use_pill {
                                 pill.show_listening();
                             } else {
                                 pill.hide();
@@ -142,7 +153,7 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
 
                             v.reset_buffers();
 
-                            let next_heard_res = if island_enabled {
+                            let next_heard_res = if use_island {
                                 v.wait_for_command_with_level(island_bridge::notify_level)
                             } else {
                                 v.wait_for_command()
@@ -152,9 +163,9 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
                                 let next_cmd = next_heard.text.trim();
 
                                 if !next_cmd.is_empty() {
-                                    if island_enabled {
+                                    if use_island {
                                         island_bridge::notify_thinking(None);
-                                    } else if show_pill {
+                                    } else if use_pill {
                                         pill.show_speech(next_cmd);
                                     }
 
@@ -174,24 +185,25 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
                                         &mut aliases,
                                         &v,
                                         &pill,
-                                        show_pill,
-                                        island_enabled,
+                                        use_pill,
+                                        use_island,
                                         &app,
                                     );
                                 } else {
-                                    if island_enabled { island_bridge::notify_cancel(); }
-                                    else if show_pill { pill.hide(); }
+                                    if use_island { island_bridge::notify_cancel(); }
+                                    else if use_pill { pill.hide(); }
                                 }
                             } else {
-                                if island_enabled { island_bridge::notify_cancel(); }
-                                else if show_pill { pill.hide(); }
+                                if use_island { island_bridge::notify_cancel(); }
+                                else if use_pill { pill.hide(); }
                             }
                         } else {
                             sound::play_wake_chime();
 
-                            if island_enabled {
+                            if use_island {
                                 island_bridge::notify_thinking(None);
-                            } else if show_pill {
+                                pill.hide();
+                            } else if use_pill {
                                 pill.show_speech(&cmd);
                             } else {
                                 pill.hide();
@@ -213,8 +225,8 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
                                 &mut aliases,
                                 &v,
                                 &pill,
-                                show_pill,
-                                island_enabled,
+                                use_pill,
+                                use_island,
                                 &app,
                             );
                         }

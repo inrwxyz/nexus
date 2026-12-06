@@ -29,17 +29,14 @@ export interface CompanionConfig {
   pairing_code: string | null;
   pairing_url?: string;
   voice_relay: boolean;
-  show_on_island: boolean;
   touchpad: boolean;
-  inertia_scrolling: boolean;
   remote_terminal: boolean;
   sensitivity: number;
 }
 
 export interface AuraSettingsPayload {
-  setup_completed?: boolean;
   wake_word: string;
-  corner_pill: boolean;
+  voice_animations: boolean;
   show_on_island: boolean;
   launch_at_login: boolean;
   auto_updater: boolean;

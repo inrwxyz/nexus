@@ -9,6 +9,7 @@ interface PairingInfo {
   paired?: boolean;
   device?: string;
   paired_device_name?: string;
+  wallpaper?: string | null;
   qr_svg?: string;
 }
 
@@ -18,16 +19,12 @@ let lastQrSvg = '';
 
 function syncCompanionControls(): void {
   const toggleVoice = $<HTMLInputElement>('#toggle-comp-voice');
-  const toggleIsland = $<HTMLInputElement>('#toggle-comp-island');
   const toggleTrackpad = $<HTMLInputElement>('#toggle-comp-trackpad');
-  const toggleInertia = $<HTMLInputElement>('#toggle-comp-inertia');
   const toggleTerminal = $<HTMLInputElement>('#toggle-comp-terminal');
   const sliderSens = $<HTMLInputElement>('#comp-sens-slider');
 
   if (toggleVoice) toggleVoice.checked = compState.voice_relay !== false;
-  if (toggleIsland) toggleIsland.checked = compState.show_on_island !== false;
   if (toggleTrackpad) toggleTrackpad.checked = compState.touchpad !== false;
-  if (toggleInertia) toggleInertia.checked = compState.inertia_scrolling !== false;
   if (toggleTerminal) toggleTerminal.checked = Boolean(compState.remote_terminal);
 
   const sens = Number.isFinite(Number(compState.sensitivity)) ? Number(compState.sensitivity) : 1.2;
@@ -85,15 +82,29 @@ function renderPairingCard(info: PairingInfo): void {
   }
 
   if (rowUnpaired && rowPaired) {
+    const wpImg = $<HTMLImageElement>('#comp-phone-wallpaper');
     if (info.paired) {
       rowUnpaired.hidden = true;
       rowPaired.hidden = false;
       setText('comp-device-label', info.device || info.paired_device_name || 'Paired Device');
+      if (wpImg) {
+        if (info.wallpaper && info.wallpaper.startsWith('data:image/')) {
+          if (wpImg.src !== info.wallpaper) wpImg.src = info.wallpaper;
+          wpImg.hidden = false;
+        } else {
+          wpImg.hidden = true;
+          wpImg.removeAttribute('src');
+        }
+      }
       setQrVisibility(false);
       stopPairingPoll();
     } else {
       rowUnpaired.hidden = false;
       rowPaired.hidden = true;
+      if (wpImg) {
+        wpImg.hidden = true;
+        wpImg.removeAttribute('src');
+      }
       if (qrVisible && info.qr_svg) {
         setQrVisibility(true, info.qr_svg);
       } else if (!qrVisible) {
@@ -157,9 +168,7 @@ function updatePairingPolling(): void {
 
 export function initCompanionFeature(): void {
   const toggleVoice = $<HTMLInputElement>('#toggle-comp-voice');
-  const toggleIsland = $<HTMLInputElement>('#toggle-comp-island');
   const toggleTrackpad = $<HTMLInputElement>('#toggle-comp-trackpad');
-  const toggleInertia = $<HTMLInputElement>('#toggle-comp-inertia');
   const toggleTerminal = $<HTMLInputElement>('#toggle-comp-terminal');
   const sliderSens = $<HTMLInputElement>('#comp-sens-slider');
 
@@ -192,19 +201,9 @@ export function initCompanionFeature(): void {
     void saveSettings(`Voice relay ${toggleVoice.checked ? 'on' : 'off'}`);
   });
 
-  toggleIsland?.addEventListener('change', () => {
-    compState.show_on_island = toggleIsland.checked;
-    void saveSettings(`Phone commands on Island ${toggleIsland.checked ? 'on' : 'off'}`);
-  });
-
   toggleTrackpad?.addEventListener('change', () => {
     compState.touchpad = toggleTrackpad.checked;
     void saveSettings(`Trackpad ${toggleTrackpad.checked ? 'on' : 'off'}`);
-  });
-
-  toggleInertia?.addEventListener('change', () => {
-    compState.inertia_scrolling = toggleInertia.checked;
-    void saveSettings(`Inertia scrolling ${toggleInertia.checked ? 'on' : 'off'}`);
   });
 
   const termModal = $('#comp-term-modal');

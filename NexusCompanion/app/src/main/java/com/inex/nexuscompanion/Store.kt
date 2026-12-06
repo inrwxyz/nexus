@@ -41,10 +41,21 @@ class Store(ctx: Context) {
         get() = p.getBoolean("clipboard_sync", false)
         set(v) { p.edit().putBoolean("clipboard_sync", v).apply() }
 
+    var shareWallpaper: Boolean
+        get() = p.getBoolean("share_wallpaper", false)
+        set(v) { p.edit().putBoolean("share_wallpaper", v).apply() }
+
+    var lastWallpaperHash: String
+        get() = p.getString("last_wp_hash", "") ?: ""
+        set(v) { p.edit().putString("last_wp_hash", v).apply() }
+
     val isPaired: Boolean get() = token.isNotEmpty() && ip.isNotEmpty()
 
     /** Unpair: wipe every pairing credential. UI preferences (speed, pad on/off) stay. */
     fun clearPairing() {
-        p.edit().remove("ip").remove("port").remove("udp_port").remove("token").remove("mac").remove("pc_name").apply()
+        p.edit()
+            .remove("ip").remove("port").remove("udp_port")
+            .remove("token").remove("mac").remove("pc_name").remove("last_wp_hash")
+            .apply()
     }
 }

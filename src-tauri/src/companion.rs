@@ -23,6 +23,43 @@ const APP_CACHE_TTL: Duration = Duration::from_secs(600);
 static APP_CACHE: Mutex<Option<(Instant, Vec<App>)>> = Mutex::new(None);
 static REFRESHING: AtomicBool = AtomicBool::new(false);
 static LAST_PHONE_IP: Mutex<Option<String>> = Mutex::new(None);
+static PHONE_WALLPAPER: Mutex<Option<String>> = Mutex::new(None);
+
+fn wallpaper_cache_path() -> Option<std::path::PathBuf> {
+    let base = std::env::var("LOCALAPPDATA")
+        .or_else(|_| std::env::var("APPDATA"))
+        .ok()?;
+    Some(std::path::PathBuf::from(base).join("Nexus").join("phone_wallpaper.dat"))
+}
+
+fn get_cached_wallpaper() -> Option<String> {
+    let mut g = PHONE_WALLPAPER.lock().unwrap_or_else(|e| e.into_inner());
+    if g.is_none() {
+        if let Some(p) = wallpaper_cache_path() {
+            if let Ok(s) = std::fs::read_to_string(&p) {
+                let t = s.trim().to_string();
+                if t.starts_with("data:image/") {
+                    *g = Some(t);
+                }
+            }
+        }
+    }
+    g.clone()
+}
+
+fn set_cached_wallpaper(data_url: Option<String>) {
+    *PHONE_WALLPAPER.lock().unwrap_or_else(|e| e.into_inner()) = data_url.clone();
+    if let Some(p) = wallpaper_cache_path() {
+        if let Some(val) = data_url {
+            if let Some(parent) = p.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(&p, val);
+        } else {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+}
 
 fn app_handle_slot() -> &'static Mutex<Option<AppHandle>> {
     static APP: OnceLock<Mutex<Option<AppHandle>>> = OnceLock::new();
@@ -35,11 +72,13 @@ pub fn set_app_handle(app: AppHandle) {
 
 pub fn emit_pairing_changed(s: &AuraSettings) {
     if let Some(app) = app_handle_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        let paired = s.companion.auth_token.is_some();
         let _ = app.emit(
             "companion-pairing-changed",
             serde_json::json!({
-                "paired": s.companion.auth_token.is_some(),
+                "paired": paired,
                 "device": s.companion.paired_device,
+                "wallpaper": if paired { get_cached_wallpaper() } else { None },
                 "remote_terminal": s.module_enabled("companion") && s.companion.remote_terminal,
             }),
         );
@@ -182,6 +221,7 @@ pub fn pairing_info(s: &AuraSettings) -> serde_json::Value {
     serde_json::json!({
         "paired": paired,
         "device": s.companion.paired_device,
+        "wallpaper": if paired { get_cached_wallpaper() } else { None },
     })
 }
 
@@ -205,6 +245,7 @@ pub fn revoke(s: &mut AuraSettings) {
     s.companion.auth_token = None;
     s.companion.paired_device = None;
     s.companion.pairing_code = Some(new_key());
+    set_cached_wallpaper(None);
     save_settings(s);
     emit_pairing_changed(s);
 }
@@ -299,6 +340,7 @@ pub fn handle_bytes(
             command(&full, stream, state)
         }
         ("POST", "/api/companion/clipboard") => clipboard(head, body, stream, state),
+        ("POST", "/api/companion/wallpaper") => wallpaper(head, body, stream, state),
         ("POST", "/api/companion/terminal") => crate::remote_terminal::handle_http(head, body, stream, state),
         ("POST", "/api/companion/generate_code") => generate_code(stream, state, from_local),
         ("GET", "/api/companion/audio/devices") => audio_devices(head, stream, state),
@@ -427,12 +469,11 @@ fn command(request: &str, stream: &mut TcpStream, state: &Arc<Mutex<AuraSettings
     };
     let tok = bearer_token(request).or(req.token).unwrap_or_default();
 
-    let (token_ok, allowed, island) = {
+    let (token_ok, allowed) = {
         let s = state.lock().unwrap();
         (
             token_matches(&s, &tok),
             s.module_enabled("companion") && s.companion.voice_relay,
-            s.show_on_island && s.companion.show_on_island,
         )
     };
     if !token_ok {
@@ -447,21 +488,8 @@ fn command(request: &str, stream: &mut TcpStream, state: &Arc<Mutex<AuraSettings
         return err(stream, 400, "Bad Request", "Empty command");
     }
 
-    let is_timer = crate::executor::is_timer_command(&cmd);
-    if island && !is_timer {
-        crate::island_bridge::notify_thinking(Some(&cmd));
-    }
-    let started = std::time::Instant::now();
+    // Phone Link commands execute silently on PC (no Island or fallback pill animation).
     let success = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_command(&cmd))).unwrap_or(false);
-    if island && !is_timer {
-        // Give Island's 130ms enter transition time to settle before swapping to done/fail.
-        let elapsed = started.elapsed();
-        let min_hold = Duration::from_millis(220);
-        if elapsed < min_hold {
-            std::thread::sleep(min_hold - elapsed);
-        }
-        crate::island_bridge::notify_done(success);
-    }
 
     respond(
         stream,
@@ -525,6 +553,36 @@ fn clipboard(head: &str, body: &[u8], stream: &mut TcpStream, state: &Arc<Mutex<
         }
         Err(msg) => err(stream, 500, "Internal Server Error", &msg),
     }
+}
+
+fn wallpaper(head: &str, body: &[u8], stream: &mut TcpStream, state: &Arc<Mutex<AuraSettings>>) {
+    use base64::Engine;
+
+    let tok = bearer_token(head).unwrap_or_default();
+    let (token_ok, settings_snapshot) = {
+        let s = state.lock().unwrap();
+        (token_matches(&s, &tok) && s.module_enabled("companion"), s.clone())
+    };
+    if !token_ok {
+        return err(stream, 401, "Unauthorized", "Unauthorized");
+    }
+    if body.is_empty() || body.len() > 512 * 1024 {
+        return err(stream, 400, "Bad Request", "Invalid wallpaper payload size");
+    }
+
+    let mime = if body.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "image/jpeg"
+    } else if body.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else {
+        return err(stream, 400, "Bad Request", "Wallpaper must be JPEG or PNG");
+    };
+
+    let b64 = base64::engine::general_purpose::STANDARD.encode(body);
+    let data_url = format!("data:{mime};base64,{b64}");
+    set_cached_wallpaper(Some(data_url));
+    emit_pairing_changed(&settings_snapshot);
+    respond(stream, 200, "OK", serde_json::json!({ "status": "ok" }));
 }
 
 #[cfg(test)]
