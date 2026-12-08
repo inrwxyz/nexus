@@ -34,6 +34,49 @@ pub struct Heard {
     pub took_secs: f32,
 }
 
+/// Tracks the ambient room noise floor while idle so steady hums never hold silence cutoffs open.
+#[derive(Debug, Clone)]
+pub struct NoiseTracker {
+    base_threshold: f32,
+    ambient_floor: f32,
+}
+
+impl NoiseTracker {
+    pub fn new(base_threshold: f32) -> Self {
+        let base = base_threshold.clamp(0.005, 0.032);
+        Self {
+            base_threshold: base,
+            ambient_floor: base / 1.45,
+        }
+    }
+
+    pub fn observe_idle(&mut self, rms: f32) {
+        if rms <= self.trigger_threshold() {
+            // Asymmetric EMA: fast drop when quiet, gentle rise on steady background noise.
+            let alpha = if rms < self.ambient_floor { 0.16 } else { 0.06 };
+            self.ambient_floor = self.ambient_floor * (1.0 - alpha) + rms * alpha;
+        }
+    }
+
+    /// Raises the floor cleanly after a sustained background-noise false trigger.
+    pub fn observe_false_trigger(&mut self, level_rms: f32) {
+        let clamped = level_rms.clamp(0.0, 0.025);
+        if clamped > self.ambient_floor {
+            self.ambient_floor = self.ambient_floor * 0.65 + clamped * 0.35;
+        }
+    }
+
+    pub fn trigger_threshold(&self) -> f32 {
+        self.base_threshold
+            .max(self.ambient_floor * 1.45)
+            .clamp(0.005, 0.032)
+    }
+
+    pub fn sustain_threshold(&self) -> f32 {
+        (self.trigger_threshold() * 0.72).max(self.ambient_floor * 1.15)
+    }
+}
+
 pub struct Voice {
     _stream: cpal::Stream,
 
@@ -296,9 +339,9 @@ impl Voice {
     // Auto-calibrates sensitivity based on quietest ambient background floor
 
     pub fn calibrate(&mut self) {
-        println!("Calibrating microphone ambient noise (stay silent for ~0.6s)...");
+        println!("Calibrating microphone ambient noise (stay silent for ~0.3s)...");
 
-        std::thread::sleep(Duration::from_millis(600));
+        std::thread::sleep(Duration::from_millis(300));
 
         let ring = self.ring_buf.lock().unwrap();
 
@@ -378,6 +421,7 @@ impl Voice {
         mut on_level: Option<&mut dyn FnMut(f32)>,
     ) -> Result<Option<Heard>, String> {
         let mut speech_started = false;
+        let mut noise = NoiseTracker::new(self.threshold);
 
         // live mic loudness (0..1) for the Island listening bars: sent ~20x/s, fast attack, soft release
         let mut last_level_at = Instant::now();
@@ -398,28 +442,31 @@ impl Voice {
                 return Ok(None);
             }
 
-            // Calculate RMS of recent 40ms window
-
+            // Calculate RMS of recent 40ms window without heap allocation
             let rms = {
                 let ring = self.ring_buf.lock().unwrap();
 
                 let check_len = (self.sample_rate as f32 * 0.04) as usize;
 
-                if ring.len() < check_len {
+                if ring.len() < check_len || check_len == 0 {
                     continue;
                 }
 
-                let slice: Vec<f32> = ring.iter().rev().take(check_len).copied().collect();
+                let mut sum_sq = 0.0f32;
+                for &x in ring.iter().rev().take(check_len) {
+                    sum_sq += x * x;
+                }
 
-                let sum_sq: f32 = slice.iter().map(|&x| x * x).sum();
-
-                (sum_sq / slice.len() as f32).sqrt()
+                (sum_sq / check_len as f32).sqrt()
             };
+
+            let trigger_thresh = noise.trigger_threshold();
+            let sustain_thresh = noise.sustain_threshold();
 
             if let Some(cb) = on_level.as_mut() {
                 if last_level_at.elapsed() >= Duration::from_millis(50) {
                     last_level_at = Instant::now();
-                    let x = ((rms - self.threshold * 0.5) / (self.threshold * 10.0))
+                    let x = ((rms - trigger_thresh * 0.5) / (trigger_thresh * 10.0))
                         .clamp(0.0, 1.0)
                         .sqrt();
                     smoothed = if x > smoothed { x } else { smoothed * 0.6 + x * 0.4 };
@@ -428,7 +475,8 @@ impl Voice {
             }
 
             if !speech_started {
-                if rms > self.threshold {
+                noise.observe_idle(rms);
+                if rms > trigger_thresh {
                     // Speech started!
 
                     speech_started = true;
@@ -456,7 +504,7 @@ impl Voice {
                     std::io::Write::flush(&mut std::io::stdout()).ok();
                 }
             } else {
-                if rms > self.threshold * 0.65 {
+                if rms > sustain_thresh {
                     last_voice_time = Instant::now();
                 }
 
@@ -481,7 +529,8 @@ impl Voice {
 
                     // Ignore very short clicks/glitches
 
-                    if audio_secs < min_audio_secs || peak < self.threshold * 0.50 {
+                    if audio_secs < min_audio_secs || peak < trigger_thresh * 0.50 {
+                        noise.observe_false_trigger(peak * 0.5);
                         speech_started = false;
 
                         continue;
@@ -514,16 +563,16 @@ impl Voice {
         }
     }
 
-    // Wake Word listener: 250ms silence cutoff catches multi-syllable wake words ("Jarvis", "Alexa", "Hey PC") cleanly
+    // Wake Word listener: 220ms silence cutoff catches wake words snappily without lagging
 
     pub fn wait_for_wake_word(&self) -> Result<Option<Heard>, String> {
-        self.listen_internal(250, 2.8, 0.14, None)
+        self.listen_internal(220, 2.4, 0.14, None)
     }
 
-    // Command listener: responsive 550ms pause tolerance so users can speak naturally
+    // Command listener: responsive 450ms pause tolerance so commands execute quickly
 
     pub fn wait_for_command(&self) -> Result<Option<Heard>, String> {
-        self.listen_internal(550, 8.0, 0.22, None)
+        self.listen_internal(450, 8.0, 0.20, None)
     }
 
     // Same as wait_for_command, but reports the live mic loudness (0..1) while the user speaks
@@ -531,7 +580,7 @@ impl Voice {
         &self,
         mut on_level: impl FnMut(f32),
     ) -> Result<Option<Heard>, String> {
-        self.listen_internal(550, 8.0, 0.22, Some(&mut on_level))
+        self.listen_internal(450, 8.0, 0.20, Some(&mut on_level))
     }
 
     // Default utterance listener
@@ -550,5 +599,29 @@ mod tests {
         let k = stt_key();
         assert_eq!(k.len(), 39);
         assert!(k.is_ascii());
+    }
+
+    #[test]
+    fn noise_tracker_adapts_above_steady_ambient_hum() {
+        let mut nt = NoiseTracker::new(0.005);
+        for _ in 0..80 {
+            nt.observe_idle(0.0049);
+        }
+        assert!(nt.trigger_threshold() > 0.0065);
+        assert!(nt.sustain_threshold() > 0.005);
+
+        nt.observe_false_trigger(0.009);
+        nt.observe_false_trigger(0.009);
+        assert!(nt.trigger_threshold() > 0.009);
+    }
+
+    #[test]
+    fn noise_tracker_clamps_within_bounds() {
+        let mut nt = NoiseTracker::new(0.005);
+        for _ in 0..100 {
+            nt.observe_idle(0.10);
+        }
+        assert!(nt.trigger_threshold() <= 0.032);
+        assert!(nt.trigger_threshold() >= 0.005);
     }
 }

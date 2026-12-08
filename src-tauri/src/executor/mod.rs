@@ -13,6 +13,53 @@ use crate::window_mgr::is_app_open;
 
 pub use parser::{is_timer_command, media_nav_intent, parse, Parsed};
 
+/// Lazily caches YouTube / Spotify open checks so non-media commands skip OS window & process scans.
+pub(crate) struct MediaOpenCache<F = fn(&str) -> bool>
+where
+    F: FnMut(&str) -> bool,
+{
+    checker: F,
+    youtube: Option<bool>,
+    spotify: Option<bool>,
+}
+
+impl MediaOpenCache<fn(&str) -> bool> {
+    pub fn new() -> Self {
+        Self::with_checker(is_app_open)
+    }
+}
+
+impl<F> MediaOpenCache<F>
+where
+    F: FnMut(&str) -> bool,
+{
+    pub fn with_checker(checker: F) -> Self {
+        Self {
+            checker,
+            youtube: None,
+            spotify: None,
+        }
+    }
+
+    pub fn youtube(&mut self) -> bool {
+        if let Some(v) = self.youtube {
+            return v;
+        }
+        let v = (self.checker)("youtube");
+        self.youtube = Some(v);
+        v
+    }
+
+    pub fn spotify(&mut self) -> bool {
+        if let Some(v) = self.spotify {
+            return v;
+        }
+        let v = (self.checker)("spotify");
+        self.spotify = Some(v);
+        v
+    }
+}
+
 pub fn execute_single_command(
     raw_cmd: &str,
     vocab: &Vocab,
@@ -42,14 +89,13 @@ pub fn execute_single_command(
         return ok;
     }
 
-    let youtube_open = is_app_open("youtube");
-    let spotify_open = is_app_open("spotify");
+    let mut media_open = MediaOpenCache::new();
 
-    if let Some(ok) = media_cmds::try_fullscreen_and_transport(&lnorm, youtube_open, spotify_open) {
+    if let Some(ok) = media_cmds::try_fullscreen_and_transport(&lnorm, &mut media_open) {
         return ok;
     }
 
-    if let Some(ok) = media_cmds::try_search_and_play(&lnorm, apps, youtube_open, spotify_open) {
+    if let Some(ok) = media_cmds::try_search_and_play(&lnorm, apps, &mut media_open) {
         return ok;
     }
 
@@ -68,4 +114,27 @@ pub fn execute_command(
         return false;
     }
     execute_single_command(line, vocab, apps, aliases, voice_inst)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn media_open_cache_queries_once_per_target_lazily() {
+        let calls = RefCell::new(Vec::new());
+        let mut cache = MediaOpenCache::with_checker(|name: &str| {
+            calls.borrow_mut().push(name.to_string());
+            name == "youtube"
+        });
+        assert!(calls.borrow().is_empty());
+        assert!(cache.youtube());
+        assert!(cache.youtube());
+        assert!(!cache.spotify());
+        assert_eq!(
+            *calls.borrow(),
+            vec!["youtube".to_string(), "spotify".to_string()]
+        );
+    }
 }

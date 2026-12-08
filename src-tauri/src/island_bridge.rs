@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_PIPE_BUSY, GENERIC_WRITE, INVALID_HANDLE_VALUE,
+};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, WriteFile, FILE_ATTRIBUTE_NORMAL, OPEN_EXISTING,
 };
@@ -13,7 +15,7 @@ use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 
 pub const PIPE_NAME: &str = r"\\.\pipe\DynamicNotchNexus";
 const MAX_QUEUE: usize = 64;
-const CONNECT_TIMEOUT_MS: u32 = 300;
+const PIPE_BUSY_WAIT_MS: u32 = 20;
 
 static SEQ: AtomicI64 = AtomicI64::new(0);
 static LAST_TS: AtomicU64 = AtomicU64::new(0);
@@ -36,25 +38,31 @@ fn next_ts() -> u64 {
     }
 }
 
-/// Check once on user toggle if Dynamic Notch executable exists on disk.
+fn candidate_install_paths(local_appdata: &str, program_files: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if !local_appdata.is_empty() {
+        let base = PathBuf::from(local_appdata);
+        out.push(base.join("Dynamic Notch").join("dynamic-notch.exe"));
+        out.push(base.join("Programs").join("Dynamic Notch").join("dynamic-notch.exe"));
+        out.push(base.join("DynamicNotch").join("dynamic-notch.exe"));
+    }
+    if !program_files.is_empty() {
+        let base = PathBuf::from(program_files);
+        out.push(base.join("Dynamic Notch").join("dynamic-notch.exe"));
+        out.push(base.join("DynamicNotch").join("dynamic-notch.exe"));
+    }
+    out
+}
+
+/// Check once on user toggle if Dynamic Notch is installed or actively listening on its pipe.
 pub fn is_inex_island_installed() -> bool {
     let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
-    if !local.is_empty() {
-        let p1 = PathBuf::from(&local).join("Dynamic Notch").join("dynamic-notch.exe");
-        let p2 = PathBuf::from(&local).join("DynamicNotch").join("dynamic-notch.exe");
-        if p1.exists() || p2.exists() {
-            return true;
-        }
-    }
     let prog = std::env::var("ProgramFiles").unwrap_or_default();
-    if !prog.is_empty() {
-        let p3 = PathBuf::from(&prog).join("Dynamic Notch").join("dynamic-notch.exe");
-        let p4 = PathBuf::from(&prog).join("DynamicNotch").join("dynamic-notch.exe");
-        if p3.exists() || p4.exists() {
-            return true;
-        }
+    if candidate_install_paths(&local, &prog).into_iter().any(|p| p.exists()) {
+        return true;
     }
-    false
+    let pipe_w = to_u16_vec(PIPE_NAME);
+    unsafe { WaitNamedPipeW(pipe_w.as_ptr(), 1) != 0 }
 }
 
 fn to_u16_vec(s: &str) -> Vec<u16> {
@@ -72,47 +80,48 @@ fn get_sender() -> &'static SyncSender<(String, bool)> {
     })
 }
 
+unsafe fn try_write_pipe(pipe_name_w: &[u16], data: &[u8], allow_busy_wait: bool) -> bool {
+    for attempt in 0..2 {
+        let handle = CreateFileW(
+            pipe_name_w.as_ptr(),
+            GENERIC_WRITE,
+            0,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            std::ptr::null_mut(),
+        );
+        if handle != INVALID_HANDLE_VALUE {
+            let mut written = 0u32;
+            let _ = WriteFile(
+                handle,
+                data.as_ptr(),
+                data.len() as u32,
+                &mut written,
+                std::ptr::null_mut(),
+            );
+            CloseHandle(handle);
+            return true;
+        }
+        if attempt == 0
+            && allow_busy_wait
+            && GetLastError() == ERROR_PIPE_BUSY
+            && WaitNamedPipeW(pipe_name_w.as_ptr(), PIPE_BUSY_WAIT_MS) != 0
+        {
+            continue;
+        }
+        break;
+    }
+    false
+}
+
 fn worker_loop(rx: Receiver<(String, bool)>) {
     let pipe_name_w = to_u16_vec(PIPE_NAME);
     while let Ok((json, is_level)) = rx.recv() {
         let mut data = json.into_bytes();
         data.push(b'\n');
 
-        let wait_ms = if is_level { 25 } else { CONNECT_TIMEOUT_MS };
-        let attempts = if is_level { 1 } else { 2 };
-        let mut delivered = false;
-        for _ in 0..attempts {
-            unsafe {
-                if WaitNamedPipeW(pipe_name_w.as_ptr(), wait_ms) != 0 {
-                    let handle = CreateFileW(
-                        pipe_name_w.as_ptr(),
-                        GENERIC_WRITE,
-                        0,
-                        std::ptr::null(),
-                        OPEN_EXISTING,
-                        FILE_ATTRIBUTE_NORMAL,
-                        std::ptr::null_mut(),
-                    );
-
-                    if handle != INVALID_HANDLE_VALUE {
-                        let mut written = 0u32;
-                        let _ = WriteFile(
-                            handle,
-                            data.as_ptr(),
-                            data.len() as u32,
-                            &mut written,
-                            std::ptr::null_mut(),
-                        );
-                        CloseHandle(handle);
-                        delivered = true;
-                        break;
-                    }
-                }
-            }
-            if !is_level {
-                std::thread::sleep(Duration::from_millis(60));
-            }
-        }
+        let delivered = unsafe { try_write_pipe(&pipe_name_w, &data, !is_level) };
         // Small pacing gap after non-level events so Island's spawned pipe readers don't overtake each other.
         if delivered && !is_level {
             std::thread::sleep(Duration::from_millis(15));
@@ -228,5 +237,16 @@ mod tests {
         });
         assert_eq!(payload["event"], "nexus_voice");
         assert_eq!(payload["status"], "wake");
+    }
+
+    #[test]
+    fn test_candidate_install_paths_includes_standard_locations() {
+        let paths = candidate_install_paths(r"C:\Users\demo\AppData\Local", r"C:\Program Files");
+        assert!(paths
+            .iter()
+            .any(|p| p.ends_with(PathBuf::from("Dynamic Notch").join("dynamic-notch.exe"))));
+        assert!(paths.iter().any(|p| p.ends_with(
+            PathBuf::from("Programs").join("Dynamic Notch").join("dynamic-notch.exe")
+        )));
     }
 }

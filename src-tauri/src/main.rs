@@ -173,11 +173,15 @@ fn save_settings(
 ) -> bool {
     settings::unlock_boot();
     let mut normalized = new_settings;
-    {
+    let prev_show_on_island = {
         let current = state.lock().unwrap();
         normalized.preserve_companion_secrets(&current);
-    }
-    if normalized.show_on_island && !island_bridge::is_inex_island_installed() {
+        current.show_on_island
+    };
+    if normalized.show_on_island
+        && !prev_show_on_island
+        && !island_bridge::is_inex_island_installed()
+    {
         normalized.show_on_island = false;
     }
     settings::save_settings(&mut normalized);

@@ -18,6 +18,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::parser::media_nav_intent;
+use super::MediaOpenCache;
 
 fn pick_youtube_result(apps: &[App], ordinal: usize, fallback_play: bool) -> bool {
     let pick_str = ordinal.to_string();
@@ -94,7 +95,7 @@ pub(crate) fn try_video_pick(lnorm: &str, apps: &[App]) -> Option<bool> {
     None
 }
 
-fn resolve_media_target(cmd: &str, youtube_open: bool, spotify_open: bool) -> Option<&'static str> {
+fn resolve_media_target(cmd: &str, media_open: &mut MediaOpenCache) -> Option<&'static str> {
     if cmd.contains("youtube") || cmd.contains("video") {
         return Some(YT_SESSION);
     }
@@ -112,20 +113,23 @@ fn resolve_media_target(cmd: &str, youtube_open: bool, spotify_open: bool) -> Op
         Some(YT_SESSION)
     } else if sp_playing && !yt_playing {
         Some(SP_SESSION)
-    } else if youtube_open && !spotify_open {
-        Some(YT_SESSION)
-    } else if spotify_open && !youtube_open {
-        Some(SP_SESSION)
     } else {
-        None
+        let youtube_open = media_open.youtube();
+        let spotify_open = media_open.spotify();
+        if youtube_open && !spotify_open {
+            Some(YT_SESSION)
+        } else if spotify_open && !youtube_open {
+            Some(SP_SESSION)
+        } else {
+            None
+        }
     }
 }
 
 /// Handle video fullscreen enter/exit and WinRT GSMTC transport actions (prev/next/pause/play).
 pub(crate) fn try_fullscreen_and_transport(
     lnorm: &str,
-    youtube_open: bool,
-    spotify_open: bool,
+    media_open: &mut MediaOpenCache,
 ) -> Option<bool> {
     let is_fullscreen_video = (lnorm.contains("full screen")
         || lnorm.contains("fullscreen")
@@ -188,7 +192,7 @@ pub(crate) fn try_fullscreen_and_transport(
         || lnorm.contains("prev video")
         || lnorm.contains("prev song")
     {
-        let target = resolve_media_target(lnorm, youtube_open, spotify_open);
+        let target = resolve_media_target(lnorm, media_open);
         println!("⏮️ Media: Previous on {:?}", target.unwrap_or("active session"));
         if is_yt_target(target) {
             yt_skip(false);
@@ -213,7 +217,7 @@ pub(crate) fn try_fullscreen_and_transport(
         || lnorm.contains("agla video");
 
     if is_next {
-        let target = resolve_media_target(lnorm, youtube_open, spotify_open);
+        let target = resolve_media_target(lnorm, media_open);
         println!("⏭️ Media: Next on {:?}", target.unwrap_or("active session"));
         if is_yt_target(target) {
             yt_skip(true);
@@ -231,7 +235,7 @@ pub(crate) fn try_fullscreen_and_transport(
         || lnorm.contains("puse");
 
     if is_pause {
-        let target = resolve_media_target(lnorm, youtube_open, spotify_open);
+        let target = resolve_media_target(lnorm, media_open);
         println!("⏸️ Media: Pausing {:?}", target.unwrap_or("active session"));
         if is_yt_target(target) {
             yt_pause_resume(true);
@@ -246,7 +250,7 @@ pub(crate) fn try_fullscreen_and_transport(
         || lnorm == "play"
         || lnorm == "continue"
     {
-        let target = resolve_media_target(lnorm, youtube_open, spotify_open);
+        let target = resolve_media_target(lnorm, media_open);
         println!("▶️ Media: Resuming {:?}", target.unwrap_or("active session"));
         if is_yt_target(target) {
             yt_pause_resume(false);
@@ -263,8 +267,7 @@ pub(crate) fn try_fullscreen_and_transport(
 pub(crate) fn try_search_and_play(
     lnorm: &str,
     apps: &[App],
-    youtube_open: bool,
-    spotify_open: bool,
+    media_open: &mut MediaOpenCache,
 ) -> Option<bool> {
     if let Some((service, query)) = parse_search_intent(lnorm) {
         let is_browser_target = !matches!(service.as_str(), "spotify" | "youtube");
@@ -340,7 +343,8 @@ pub(crate) fn try_search_and_play(
     if is_play {
         let youtube_explicit = lnorm.contains("youtube");
         let spotify_explicit = lnorm.contains("spotify");
-        let use_youtube = youtube_explicit || (youtube_open && !spotify_open && !spotify_explicit);
+        let use_youtube =
+            youtube_explicit || (!spotify_explicit && media_open.youtube() && !media_open.spotify());
 
         let clean = strip_phrases(
             lnorm,

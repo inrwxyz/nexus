@@ -105,6 +105,43 @@ function cycleWakeWord(dir: number): void {
   sel.dispatchEvent(new Event('change'));
 }
 
+export interface IslandToggleDeps {
+  isChecked: () => boolean;
+  setChecked: (v: boolean) => void;
+  isAnimOn: () => boolean;
+  checkInstalled: () => Promise<boolean>;
+  syncCapsules: () => void;
+  save: (toastMsg?: string) => Promise<void>;
+  toast: (msg: string) => void;
+}
+
+export async function handleIslandToggleChange(deps: IslandToggleDeps): Promise<boolean> {
+  if (deps.isChecked()) {
+    let installed = false;
+    try {
+      installed = Boolean(await deps.checkInstalled());
+    } catch {
+      installed = false;
+    }
+    if (!installed) {
+      deps.setChecked(false);
+      deps.syncCapsules();
+      const msg = deps.isAnimOn()
+        ? 'Dynamic Notch is not installed — using Corner Pill'
+        : 'Dynamic Notch is not installed';
+      await deps.save(msg);
+      deps.toast(msg);
+      return false;
+    }
+    deps.syncCapsules();
+    await deps.save('Dynamic Notch connected');
+    return true;
+  }
+  deps.syncCapsules();
+  await deps.save('Dynamic Notch display off');
+  return false;
+}
+
 export function initVoiceFeature(): void {
   const selWake = $<HTMLSelectElement>('#sel-wakeword');
   const toggleAnim = $<HTMLInputElement>('#toggle-voice-anim');
@@ -133,23 +170,18 @@ export function initVoiceFeature(): void {
     void saveSettings(`Voice animations ${toggleAnim.checked ? 'on' : 'off'}`);
   });
 
-  toggleIsland?.addEventListener('change', async () => {
-    if (toggleIsland.checked) {
-      let installed = false;
-      try {
-        installed = Boolean(await invoke<boolean>('check_inex_island_installed'));
-      } catch {
-        installed = false;
-      }
-      if (!installed) {
-        toggleIsland.checked = false;
-        syncVoiceCapsules();
-        showToast('Dynamic Notch is not installed');
-        return;
-      }
-    }
-    syncVoiceCapsules();
-    void saveSettings(`Dynamic Notch display ${toggleIsland.checked ? 'on' : 'off'}`);
+  toggleIsland?.addEventListener('change', () => {
+    void handleIslandToggleChange({
+      isChecked: () => Boolean(toggleIsland.checked),
+      setChecked: v => {
+        toggleIsland.checked = v;
+      },
+      isAnimOn: () => Boolean(toggleAnim?.checked),
+      checkInstalled: async () => Boolean(await invoke<boolean>('check_inex_island_installed')),
+      syncCapsules: syncVoiceCapsules,
+      save: msg => saveSettings(msg),
+      toast: showToast,
+    });
   });
 
   $('#cap-anim')?.addEventListener('click', () => toggleAnim?.click());
