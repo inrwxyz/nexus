@@ -90,7 +90,7 @@ function syncVoiceCapsules(): void {
   if (rowIsland) rowIsland.hidden = !animOn;
 
   $('#cap-anim')?.classList.toggle('on', animOn);
-  setText('cap-anim-v', !animOn ? 'Off' : islandOn ? 'Dynamic Notch' : 'On');
+  setText('cap-anim-v', !animOn ? 'Off' : islandOn ? 'Inex Island' : 'On');
 
   $('#cap-updater')?.classList.toggle('on', updaterOn);
   setText('cap-updater-v', updaterOn ? 'On' : 'Off');
@@ -127,18 +127,18 @@ export async function handleIslandToggleChange(deps: IslandToggleDeps): Promise<
       deps.setChecked(false);
       deps.syncCapsules();
       const msg = deps.isAnimOn()
-        ? 'Dynamic Notch is not installed — using Corner Pill'
-        : 'Dynamic Notch is not installed';
+        ? 'Inex Island is not installed — using Corner Pill'
+        : 'Inex Island is not installed';
       await deps.save(msg);
       deps.toast(msg);
       return false;
     }
     deps.syncCapsules();
-    await deps.save('Dynamic Notch connected');
+    await deps.save('Inex Island connected');
     return true;
   }
   deps.syncCapsules();
-  await deps.save('Dynamic Notch display off');
+  await deps.save('Inex Island display off');
   return false;
 }
 

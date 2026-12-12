@@ -13,7 +13,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
 
-pub const PIPE_NAME: &str = r"\\.\pipe\DynamicNotchNexus";
+pub const PIPE_NAME: &str = r"\\.\pipe\InexIslandNexus";
+pub const LEGACY_PIPE_NAME: &str = r"\\.\pipe\DynamicNotchNexus";
 const MAX_QUEUE: usize = 64;
 const PIPE_BUSY_WAIT_MS: u32 = 20;
 
@@ -40,29 +41,39 @@ fn next_ts() -> u64 {
 
 fn candidate_install_paths(local_appdata: &str, program_files: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
+    let app_variants = [
+        ("Inex Island", "inex-island.exe"),
+        ("InexIsland", "inex-island.exe"),
+        ("Dynamic Notch", "dynamic-notch.exe"),
+        ("DynamicNotch", "dynamic-notch.exe"),
+    ];
     if !local_appdata.is_empty() {
         let base = PathBuf::from(local_appdata);
-        out.push(base.join("Dynamic Notch").join("dynamic-notch.exe"));
-        out.push(base.join("Programs").join("Dynamic Notch").join("dynamic-notch.exe"));
-        out.push(base.join("DynamicNotch").join("dynamic-notch.exe"));
+        for (dir, exe) in app_variants {
+            out.push(base.join(dir).join(exe));
+            out.push(base.join("Programs").join(dir).join(exe));
+        }
     }
     if !program_files.is_empty() {
         let base = PathBuf::from(program_files);
-        out.push(base.join("Dynamic Notch").join("dynamic-notch.exe"));
-        out.push(base.join("DynamicNotch").join("dynamic-notch.exe"));
+        for (dir, exe) in app_variants {
+            out.push(base.join(dir).join(exe));
+        }
     }
     out
 }
 
-/// Check once on user toggle if Dynamic Notch is installed or actively listening on its pipe.
+/// Check once on user toggle if Inex Island (or legacy Dynamic Notch) is installed or listening on its pipe.
 pub fn is_inex_island_installed() -> bool {
     let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
     let prog = std::env::var("ProgramFiles").unwrap_or_default();
     if candidate_install_paths(&local, &prog).into_iter().any(|p| p.exists()) {
         return true;
     }
-    let pipe_w = to_u16_vec(PIPE_NAME);
-    unsafe { WaitNamedPipeW(pipe_w.as_ptr(), 1) != 0 }
+    [PIPE_NAME, LEGACY_PIPE_NAME].iter().any(|pipe| {
+        let pipe_w = to_u16_vec(pipe);
+        unsafe { WaitNamedPipeW(pipe_w.as_ptr(), 1) != 0 }
+    })
 }
 
 fn to_u16_vec(s: &str) -> Vec<u16> {
@@ -73,9 +84,9 @@ fn get_sender() -> &'static SyncSender<(String, bool)> {
     SENDER.get_or_init(|| {
         let (tx, rx) = sync_channel::<(String, bool)>(MAX_QUEUE);
         std::thread::Builder::new()
-            .name("DynamicNotchBridge".to_string())
+            .name("InexIslandBridge".to_string())
             .spawn(move || worker_loop(rx))
-            .expect("Failed to spawn DynamicNotchBridge worker");
+            .expect("Failed to spawn InexIslandBridge worker");
         tx
     })
 }
@@ -116,12 +127,16 @@ unsafe fn try_write_pipe(pipe_name_w: &[u16], data: &[u8], allow_busy_wait: bool
 }
 
 fn worker_loop(rx: Receiver<(String, bool)>) {
-    let pipe_name_w = to_u16_vec(PIPE_NAME);
+    let primary_w = to_u16_vec(PIPE_NAME);
+    let legacy_w = to_u16_vec(LEGACY_PIPE_NAME);
     while let Ok((json, is_level)) = rx.recv() {
         let mut data = json.into_bytes();
         data.push(b'\n');
 
-        let delivered = unsafe { try_write_pipe(&pipe_name_w, &data, !is_level) };
+        let delivered = unsafe {
+            try_write_pipe(&primary_w, &data, !is_level)
+                || try_write_pipe(&legacy_w, &data, false)
+        };
         // Small pacing gap after non-level events so Island's spawned pipe readers don't overtake each other.
         if delivered && !is_level {
             std::thread::sleep(Duration::from_millis(15));
@@ -240,13 +255,22 @@ mod tests {
     }
 
     #[test]
-    fn test_candidate_install_paths_includes_standard_locations() {
-        let paths = candidate_install_paths(r"C:\Users\demo\AppData\Local", r"C:\Program Files");
+    fn test_primary_pipe_targets_inex_island() {
+        assert_eq!(PIPE_NAME, r"\\.\pipe\InexIslandNexus");
+        assert_eq!(LEGACY_PIPE_NAME, r"\\.\pipe\DynamicNotchNexus");
+    }
+
+    #[test]
+    fn test_candidate_install_paths_includes_inex_island_and_legacy() {
+        let paths = candidate_install_paths(r"D:\MockLocalAppData", r"D:\MockProgramFiles");
+        assert!(paths
+            .iter()
+            .any(|p| p.ends_with(PathBuf::from("Inex Island").join("inex-island.exe"))));
+        assert!(paths.iter().any(|p| p.ends_with(
+            PathBuf::from("Programs").join("Inex Island").join("inex-island.exe")
+        )));
         assert!(paths
             .iter()
             .any(|p| p.ends_with(PathBuf::from("Dynamic Notch").join("dynamic-notch.exe"))));
-        assert!(paths.iter().any(|p| p.ends_with(
-            PathBuf::from("Programs").join("Dynamic Notch").join("dynamic-notch.exe")
-        )));
     }
 }

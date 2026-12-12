@@ -40,6 +40,9 @@ yarn-error.log*
 *.vault
 *.keystore
 *.jks
+keystore.properties
+NexusCompanion/keystore.properties
+NexusCompanion/release.jks
 nexus-settings.json
 *.log
 *.tmp

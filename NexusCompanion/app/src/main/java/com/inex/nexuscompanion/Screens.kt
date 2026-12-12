@@ -1145,29 +1145,18 @@ fun SettingsScreen(
         if (on) {
             wpPermOk = WallpaperSyncHelper.hasPermission(ctx)
             if (!wpPermOk) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    try {
-                        val i = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                            data = Uri.parse("package:${ctx.packageName}")
-                        }
-                        ctx.startActivity(i)
-                    } catch (_: Exception) {
-                        ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                    }
+                val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    Manifest.permission.READ_MEDIA_IMAGES
                 } else {
-                    val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        Manifest.permission.READ_MEDIA_IMAGES
-                    } else {
-                        Manifest.permission.READ_EXTERNAL_STORAGE
-                    }
-                    permLauncher.launch(arrayOf(perm))
+                    Manifest.permission.READ_EXTERNAL_STORAGE
                 }
+                permLauncher.launch(arrayOf(perm))
             } else {
                 scope.launch {
                     val ok = WallpaperSyncHelper.syncIfEnabled(ctx, store, net, force = true)
                     Toast.makeText(
                         ctx,
-                        if (ok) "Wallpaper synced to PC" else "Could not read current wallpaper",
+                        if (ok) "Wallpaper synced to PC" else "System wallpaper access restricted on this Android version",
                         Toast.LENGTH_SHORT,
                     ).show()
                 }
@@ -1388,7 +1377,7 @@ fun SettingsScreen(
                 }
                 if (shareWp && !wpPermOk) {
                     Text(
-                        "Needs storage permission on Android to read system wallpaper (tap toggle again to grant).",
+                        "Needs Photos/Media permission on Android to read wallpaper (tap toggle again to grant).",
                         fontSize = 11.5.sp,
                         color = nx.tx2,
                     )

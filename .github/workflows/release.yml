@@ -42,11 +42,29 @@ jobs:
           java-version: '17'
 
       - name: Build Android Companion APK
-        shell: cmd
+        shell: pwsh
+        env:
+          NEXUS_ANDROID_KEYSTORE_BASE64: ${{ secrets.NEXUS_ANDROID_KEYSTORE_BASE64 }}
+          NEXUS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.NEXUS_ANDROID_KEYSTORE_PASSWORD }}
+          NEXUS_ANDROID_KEY_ALIAS: ${{ secrets.NEXUS_ANDROID_KEY_ALIAS }}
+          NEXUS_ANDROID_KEY_PASSWORD: ${{ secrets.NEXUS_ANDROID_KEY_PASSWORD }}
         run: |
-          cd NexusCompanion
-          call gradlew.bat assembleRelease -Dorg.gradle.java.home="%JAVA_HOME%"
-          copy app\build\outputs\apk\release\app-release.apk ..\NexusCompanion.apk
+          if ([string]::IsNullOrWhiteSpace($env:NEXUS_ANDROID_KEYSTORE_BASE64)) {
+            throw "NEXUS_ANDROID_KEYSTORE_BASE64 secret is missing; refusing to publish a debug-signed APK."
+          }
+          $ksFile = Join-Path $PWD "NexusCompanion\release.jks"
+          [IO.File]::WriteAllBytes($ksFile, [Convert]::FromBase64String($env:NEXUS_ANDROID_KEYSTORE_BASE64))
+          $env:NEXUS_ANDROID_KEYSTORE_PATH = $ksFile
+          $env:NEXUS_REQUIRE_RELEASE_SIGNING = "true"
+          try {
+            Push-Location NexusCompanion
+            & .\gradlew.bat assembleRelease "-Dorg.gradle.java.home=$env:JAVA_HOME"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Pop-Location
+            Copy-Item -Force "NexusCompanion\app\build\outputs\apk\release\app-release.apk" "NexusCompanion.apk"
+          } finally {
+            if (Test-Path $ksFile) { Remove-Item -Force $ksFile }
+          }
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -89,10 +107,10 @@ jobs:
             - **Android Companion App:** `NexusCompanion.apk`
 
             ### Highlights:
-            - **Refreshed Nexus Branding & Material You Companion**: Applied the new monochrome interlocking-ring Nexus logo across desktop UI, window/tray/NSIS icons, and Android `NexusCompanion` (`DesignIcons`, updated theme, adaptive launcher icons, and Material You UI)
-            - **Streamlined Voice Command**: Removed `AI & Keys` (DPAPI vault, external LLM providers, Ollama local LLM, AI dictation, and TTS talkback) along with unused WinRT features, restoring the focused 4-tab layout (`Overview`, `Voice`, `Commands`, `System`) while preserving legacy settings compatibility
+            - **Inex Island IPC & Naming Compatibility**: Updated Nexus named-pipe integration to target `\\.\pipe\InexIslandNexus` and `Inex Island` install paths (with legacy `Dynamic Notch` fallback) plus updated UI controls
+            - **Samsung & Google Pixel Companion Signing & Permissions**: Signed `NexusCompanion.apk` with a persistent release keystore (`v2` + `v3` schemes), bumped companion `versionCode`/`versionName`, and removed unnecessary `MANAGE_EXTERNAL_STORAGE` and global cleartext flags
             - **Native Rust Screen Mirror**: Win32 + Direct3D 11 (`ID3D11VideoProcessor`) + Windows Media Foundation H.264/AAC/Opus decoding and `cpal` WASAPI audio with auto-rotation, `F11` fullscreen, and live Phone Screen Off / Audio controls
-            - **Improved Dark-Surface OCR & Phone Link**: Adaptive dark OCR merging for Circle to Search, 120Hz UDP trackpad, clipboard sync, on-demand QR pairing, and opt-in Remote Terminal
+            - **Voice & Phone Link**: Adaptive voice latency, lazy media probing, 120Hz UDP trackpad, clipboard sync, on-demand QR pairing, and opt-in Remote Terminal
             - *Notice:* Speech-to-text uses Google's unofficial Chromium v2 speech endpoint (see README for details & privacy notice).
           releaseDraft: false
           prerelease: false

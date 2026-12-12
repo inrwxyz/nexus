@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { handleIslandToggleChange } from '../ui/js/features/voice/index.js';
 
-describe('Dynamic Notch single-check toggle behavior', () => {
-  it('stays connected when Dynamic Notch is installed on toggle ON', async () => {
+describe('Inex Island single-check toggle behavior', () => {
+  it('stays connected when Inex Island is installed on toggle ON', async () => {
     let checked = true;
     const saved: Array<string | undefined> = [];
     const syncCapsules = vi.fn();
@@ -26,10 +26,10 @@ describe('Dynamic Notch single-check toggle behavior', () => {
     expect(checked).toBe(true);
     expect(checkInstalled).toHaveBeenCalledTimes(1);
     expect(syncCapsules).toHaveBeenCalledTimes(1);
-    expect(saved).toEqual(['Dynamic Notch connected']);
+    expect(saved).toEqual(['Inex Island connected']);
   });
 
-  it('turns back off and falls back to Corner Pill when Dynamic Notch is missing', async () => {
+  it('turns back off and falls back to Corner Pill when Inex Island is missing', async () => {
     let checked = true;
     const saved: Array<string | undefined> = [];
     const toasts: string[] = [];
@@ -56,11 +56,11 @@ describe('Dynamic Notch single-check toggle behavior', () => {
     expect(checked).toBe(false);
     expect(checkInstalled).toHaveBeenCalledTimes(1);
     expect(syncCapsules).toHaveBeenCalledTimes(1);
-    expect(toasts).toEqual(['Dynamic Notch is not installed — using Corner Pill']);
-    expect(saved).toEqual(['Dynamic Notch is not installed — using Corner Pill']);
+    expect(toasts).toEqual(['Inex Island is not installed — using Corner Pill']);
+    expect(saved).toEqual(['Inex Island is not installed — using Corner Pill']);
   });
 
-  it('does not check installation when turning Dynamic Notch OFF', async () => {
+  it('does not check installation when turning Inex Island OFF', async () => {
     let checked = false;
     const checkInstalled = vi.fn();
     const saved: Array<string | undefined> = [];
@@ -81,6 +81,6 @@ describe('Dynamic Notch single-check toggle behavior', () => {
 
     expect(connected).toBe(false);
     expect(checkInstalled).not.toHaveBeenCalled();
-    expect(saved).toEqual(['Dynamic Notch display off']);
+    expect(saved).toEqual(['Inex Island display off']);
   });
 });

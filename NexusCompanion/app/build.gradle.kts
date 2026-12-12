@@ -1,8 +1,27 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val ksPropsFile = rootProject.file("keystore.properties")
+val ksProps = Properties().apply {
+    if (ksPropsFile.exists()) {
+        ksPropsFile.inputStream().use { load(it) }
+    }
+}
+val ksPath = System.getenv("NEXUS_ANDROID_KEYSTORE_PATH") ?: ksProps.getProperty("storeFile")
+val ksPass = System.getenv("NEXUS_ANDROID_KEYSTORE_PASSWORD") ?: ksProps.getProperty("storePassword")
+val ksAlias = System.getenv("NEXUS_ANDROID_KEY_ALIAS") ?: ksProps.getProperty("keyAlias")
+val ksKeyPass = System.getenv("NEXUS_ANDROID_KEY_PASSWORD") ?: ksProps.getProperty("keyPassword")
+val releaseKeystoreFile = ksPath?.takeIf { it.isNotBlank() }?.let { rootProject.file(it) }
+val hasReleaseKeystore =
+    releaseKeystoreFile?.exists() == true &&
+    !ksPass.isNullOrBlank() &&
+    !ksAlias.isNullOrBlank() &&
+    !ksKeyPass.isNullOrBlank()
 
 android {
     namespace = "com.inex.nexuscompanion"
@@ -12,13 +31,33 @@ android {
         applicationId = "com.inex.nexuscompanion"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "2.0.4"
+        versionCode = 8
+        versionName = "2.0.6"
+    }
+    signingConfigs {
+        create("release") {
+            if (hasReleaseKeystore) {
+                storeFile = releaseKeystoreFile
+                storePassword = ksPass
+                keyAlias = ksAlias
+                keyPassword = ksKeyPass
+            }
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
     }
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            if (System.getenv("NEXUS_REQUIRE_RELEASE_SIGNING") == "true" && !hasReleaseKeystore) {
+                throw GradleException("Missing Android release keystore credentials for release build.")
+            }
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
     compileOptions {
