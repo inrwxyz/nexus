@@ -94,7 +94,7 @@ fun ShareScreen(
                     GradientBadge(BadgeKind.Share, size = 36.dp)
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Send to ${store.pcName.ifEmpty { "PC" }}",
+                            "Sync to ${store.pcName.ifEmpty { "Windows PC" }}",
                             fontWeight = FontWeight.Medium,
                             fontSize = 15.sp,
                             color = nx.tx,
@@ -147,23 +147,6 @@ fun ShareScreen(
                         )
                     }
                 }
-            }
-
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(nx.card)
-                    .border(0.75.dp, nx.line, RoundedCornerShape(20.dp))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text("System Share Sheet", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = nx.tx)
-                Text(
-                    "From Gallery or Files, tap Share → Send to Nexus PC. Live progress stays in your top notification.",
-                    fontSize = 12.sp,
-                    color = nx.tx2,
-                )
             }
 
             if (history.isNotEmpty()) {

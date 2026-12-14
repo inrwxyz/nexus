@@ -355,6 +355,15 @@ class Net {
         return r.code == 200 && r.json?.optString("status") == "ok"
     }
 
+    /** Clear cached phone wallpaper preview on PC when sync is turned off. */
+    suspend fun clearWallpaper() {
+        if (token.isEmpty()) return
+        val r = http(ip, port, "POST", "/api/companion/wallpaper/clear", "{}", token, readMs = 4000) ?: return
+        if (r.code == 401) { fireUnauthorized(); return }
+        pcHasWallpaper = false
+        _capabilities.value = _capabilities.value.copy(hasWallpaper = false)
+    }
+
     /** Wake-on-LAN magic packet: 6x0xFF + 16xMAC. */
     suspend fun wake(mac: String, hostIp: String): Boolean = withContext(Dispatchers.IO) {
         try {

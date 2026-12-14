@@ -107,8 +107,9 @@ jobs:
             - **Android Companion App:** `NexusCompanion.apk`
 
             ### Highlights:
-            - **Nexus Share (Encrypted Local Wi-Fi File Transfer)**: End-to-end ECDH P-256 + HKDF-SHA256 + AES-256-GCM transfer between Windows PC and Android phone (`:41782`/`:41783`) with `512 KB` zero-alloc streaming, SHA-256 verification, and clean top-notification progress + Cancel
-            - **Monochrome Companion & Wallpaper Picker**: Pure OLED Black & White Android UI + vector icons, Photo Picker wallpaper preview sync (`has_wallpaper` auto-repair), and live PC capability sync (Trackpad, Keyboard Relay, Remote Terminal)
+            - **Nexus Share (Encrypted Local Wi-Fi File Transfer)**: End-to-end ECDH P-256 + HKDF-SHA256 + AES-256-GCM transfer between Windows PC and Android phone (`:41782`/`:41783`) with `960 KB` pipelined streaming, SHA-256 verification, and clean progress + Cancel notification
+            - **Monochrome Companion, Wallpaper Sync & Unified Notification**: Pure OLED Black & White Android UI + vector icons, single `Nexus Companion` status notification (`Connected` / `Disconnected`), live PC capability sync, and Android/PC `1 MB` wallpaper preview sync
+            - **Unified Settings & Navigation**: Cleaned `Sync to <PC>` Share screen, uniform Android card sizing, instant live wallpaper refresh on PC `Phone Link`, and automatic wallpaper cleanup on toggle off
             - **Voice & Inex Island Controls**: System-wide `Animation on Island` master switch, mutually exclusive `Voice Animation Pill` / `Show on Island` options, Phone Link Island animation toggle, and automatic phone command relay
             - **UI Polish & Native Verification**: Divider polish on `System -> Active Modules`, inline Phone Link status dot, and full Rust/Vitest/Golden/Android test coverage
             - *Notice:* Speech-to-text uses Google's unofficial Chromium v2 speech endpoint (see README for details & privacy notice).

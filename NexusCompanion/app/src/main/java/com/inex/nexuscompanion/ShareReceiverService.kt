@@ -10,6 +10,10 @@ import android.content.ClipDescription
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
@@ -22,12 +26,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.Locale
 
 /**
- * Foreground service powering:
- * 1) Background encrypted send queue (`ACTION_SEND_FILES`) with live top-notification progress & Cancel.
- * 2) Optional user-enabled background PC -> Phone receiver (`store.shareBgEnabled`).
+ * Unified foreground service for Nexus Companion:
+ * 1) Maintains a single status notification ("Connected" / "Disconnected", hidden when unpaired)
+ *    and keeps incoming Nexus Share listening ready as part of the paired Nexus link.
+ * 2) Streams outgoing files (`ACTION_SEND_FILES`) with clean top-notification progress & Cancel.
  */
 class ShareReceiverService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -36,8 +43,15 @@ class ShareReceiverService : Service() {
 
     @Volatile private var activeTxJob: Job? = null
     @Volatile private var txWorkerActive = false
+    @Volatile private var lastKnownOnline = true
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        registerNetworkWatcher()
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureChannels()
@@ -47,7 +61,7 @@ class ShareReceiverService : Service() {
             ACTION_CANCEL_SEND -> {
                 synchronized(queueLock) { sendQueue.clear() }
                 activeTxJob?.cancel()
-                return if (store.isPaired && store.shareBgEnabled) START_STICKY else START_NOT_STICKY
+                return if (store.isPaired) START_STICKY else START_NOT_STICKY
             }
 
             ACTION_SEND_FILES -> {
@@ -57,7 +71,7 @@ class ShareReceiverService : Service() {
 
                 if (uris.isEmpty() || !store.isPaired) {
                     finishIdleState(store)
-                    return if (store.shareBgEnabled && store.isPaired) START_STICKY else START_NOT_STICKY
+                    return if (store.isPaired) START_STICKY else START_NOT_STICKY
                 }
 
                 synchronized(queueLock) {
@@ -71,8 +85,12 @@ class ShareReceiverService : Service() {
             }
 
             else -> {
-                if (!store.isPaired || !store.shareBgEnabled) {
+                if (intent?.hasExtra(EXTRA_ONLINE) == true) {
+                    lastKnownOnline = intent.getBooleanExtra(EXTRA_ONLINE, true)
+                }
+                if (!store.isPaired) {
                     ShareTransport.stopReceiver()
+                    CompanionNotification.cancel(this)
                     if (!txWorkerActive) {
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
@@ -80,9 +98,12 @@ class ShareReceiverService : Service() {
                     return START_NOT_STICKY
                 }
                 if (!txWorkerActive) {
-                    promoteForeground(NOTIF_BG_ID, buildBgReadyNotification(store))
+                    promoteForeground(CompanionNotification.NOTIF_ID, CompanionNotification.build(this, store, lastKnownOnline))
                 }
                 ShareTransport.ensureReceiverRunning(applicationContext, store)
+                if (intent?.hasExtra(EXTRA_ONLINE) != true) {
+                    probeOnlineAsync(store)
+                }
                 return START_STICKY
             }
         }
@@ -147,14 +168,65 @@ class ShareReceiverService : Service() {
         activeTxJob = job
     }
 
+    private fun registerNetworkWatcher() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val store = Store(this@ShareReceiverService)
+                if (store.isPaired) probeOnlineAsync(store)
+            }
+
+            override fun onLost(network: Network) {
+                val store = Store(this@ShareReceiverService)
+                if (!store.isPaired) return
+                val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+                val hasWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true ||
+                    caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
+                if (!hasWifi) {
+                    lastKnownOnline = false
+                    if (!txWorkerActive) CompanionNotification.update(this@ShareReceiverService, store, false)
+                } else {
+                    probeOnlineAsync(store)
+                }
+            }
+        }
+        networkCallback = cb
+        val req = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+            .build()
+        runCatching { cm.registerNetworkCallback(req, cb) }
+    }
+
+    private fun probeOnlineAsync(store: Store) {
+        if (!store.isPaired) return
+        serviceScope.launch {
+            val reachable = try {
+                Socket().use { s ->
+                    s.connect(InetSocketAddress(store.ip, store.port), 1800)
+                    true
+                }
+            } catch (_: Exception) {
+                false
+            }
+            lastKnownOnline = reachable
+            if (!txWorkerActive && Store(this@ShareReceiverService).isPaired) {
+                CompanionNotification.update(this@ShareReceiverService, store, reachable)
+            }
+        }
+    }
+
     private fun finishIdleState(store: Store) {
         val nm = getSystemService(NotificationManager::class.java)
-        if (store.isPaired && store.shareBgEnabled) {
-            promoteForeground(NOTIF_BG_ID, buildBgReadyNotification(store))
+        if (store.isPaired) {
+            promoteForeground(CompanionNotification.NOTIF_ID, CompanionNotification.build(this, store, lastKnownOnline))
             nm?.cancel(NOTIF_TX_ID)
             ShareTransport.ensureReceiverRunning(applicationContext, store)
+            probeOnlineAsync(store)
         } else {
             nm?.cancel(NOTIF_TX_ID)
+            CompanionNotification.cancel(this)
+            ShareTransport.stopReceiver()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -169,15 +241,9 @@ class ShareReceiverService : Service() {
     }
 
     private fun ensureChannels() {
+        CompanionNotification.ensureChannel(this)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = getSystemService(NotificationManager::class.java) ?: return
-        nm.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL_BG_ID,
-                "Nexus Share Background Receiver",
-                NotificationManager.IMPORTANCE_MIN,
-            ).apply { setShowBadge(false) },
-        )
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_TX_ID,
@@ -185,7 +251,7 @@ class ShareReceiverService : Service() {
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
                 setShowBadge(false)
-                description = "Live encrypted upload speed and progress"
+                description = "Live encrypted transfer speed and progress"
             },
         )
         nm.createNotificationChannel(
@@ -197,23 +263,6 @@ class ShareReceiverService : Service() {
                 description = "Completion alerts for files sent to Nexus PC"
             },
         )
-    }
-
-    private fun buildBgReadyNotification(store: Store): Notification {
-        val pi = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        return NotificationCompat.Builder(this, CHANNEL_BG_ID)
-            .setSmallIcon(R.drawable.ic_nexus_share_notif)
-            .setContentTitle("Nexus Share ready")
-            .setContentText("Receiving files from ${store.pcName}")
-            .setOngoing(true)
-            .setSilent(true)
-            .setContentIntent(pi)
-            .build()
     }
 
     private fun buildTxProgressNotification(
@@ -284,26 +333,30 @@ class ShareReceiverService : Service() {
     }
 
     override fun onDestroy() {
+        networkCallback?.let { cb ->
+            runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
+        }
+        networkCallback = null
         activeTxJob?.cancel()
         serviceScope.cancel()
         val store = Store(this)
-        if (!store.shareBgEnabled) {
+        if (!store.isPaired) {
             ShareTransport.stopReceiver()
+            CompanionNotification.cancel(this)
         }
         super.onDestroy()
     }
 
     companion object {
-        private const val CHANNEL_BG_ID = "nexus_share_bg"
         private const val CHANNEL_TX_ID = "nexus_share_tx"
         private const val CHANNEL_STATUS_ID = "nexus_share_status"
-        private const val NOTIF_BG_ID = 42
         private const val NOTIF_TX_ID = 43
         private const val NOTIF_DONE_ID = 44
 
         const val ACTION_SEND_FILES = "com.inex.nexuscompanion.ACTION_SEND_FILES"
         const val ACTION_CANCEL_SEND = "com.inex.nexuscompanion.ACTION_CANCEL_SEND"
         private const val EXTRA_URIS = "extra_uris"
+        private const val EXTRA_ONLINE = "extra_online"
 
         fun startSend(ctx: Context, uris: List<Uri>) {
             if (uris.isEmpty()) return
@@ -323,11 +376,13 @@ class ShareReceiverService : Service() {
             ContextCompat.startForegroundService(ctx, intent)
         }
 
-        fun sync(ctx: Context, store: Store) {
+        fun sync(ctx: Context, store: Store, online: Boolean? = null) {
             val intent = Intent(ctx, ShareReceiverService::class.java)
-            if (store.isPaired && store.shareBgEnabled) {
+            if (online != null) intent.putExtra(EXTRA_ONLINE, online)
+            if (store.isPaired) {
                 ContextCompat.startForegroundService(ctx, intent)
             } else {
+                CompanionNotification.cancel(ctx)
                 ctx.stopService(intent)
             }
         }

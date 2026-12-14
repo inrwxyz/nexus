@@ -118,24 +118,29 @@ fun NexusApp(store: Store, net: Net) {
     LaunchedEffect(paired) {
         if (paired) {
             net.configure(store.ip, store.port, store.token, store.udpPort)
-            CompanionNotification.update(ctx, store)
-            ShareTransport.ensureReceiverRunning(ctx, store)
-            ShareReceiverService.sync(ctx, store)
             offline = net.status() == PcState.Offline
+            val online = !offline
+            ShareTransport.ensureReceiverRunning(ctx, store)
             if (net.lastMac.isNotEmpty()) { store.mac = net.lastMac; mac = net.lastMac }
             if (net.lastPcName.isNotEmpty()) { store.pcName = net.lastPcName; pcName = net.lastPcName }
             if (net.lastSharePort in 1024..65535) { store.sharePort = net.lastSharePort }
-            CompanionNotification.update(ctx, store)
-            if (store.shareWallpaper && !offline) {
+            ShareReceiverService.sync(ctx, store, online)
+            if (store.shareWallpaper && online) {
                 WallpaperSyncHelper.syncIfEnabled(ctx, store, net)
             }
         } else {
             CompanionNotification.cancel(ctx)
-            ShareReceiverService.sync(ctx, store)
+            ShareReceiverService.sync(ctx, store, false)
             ShareTransport.stopReceiver()
             net.clear()
             activeTab = NavTab.Trackpad
             drawerOpen = false
+        }
+    }
+
+    LaunchedEffect(paired, offline) {
+        if (paired) {
+            ShareReceiverService.sync(ctx, store, !offline)
         }
     }
 

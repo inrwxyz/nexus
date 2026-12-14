@@ -35,6 +35,8 @@ import java.net.Socket
 import java.security.MessageDigest
 import java.security.interfaces.ECPrivateKey
 import java.security.interfaces.ECPublicKey
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -69,11 +71,20 @@ private data class ResolvedUri(
  */
 object ShareTransport {
     const val PHONE_SHARE_PORT = 41783
-    private const val IO_BUF_BYTES = 1024 * 1024
+    private const val IO_BUF_BYTES = 2 * 1024 * 1024
+    private const val PIPELINE_SLOTS = 4
     private const val SHARE_CHANNEL_ID = "nexus_share_files"
     private val rxRunning = AtomicBoolean(false)
     @Volatile private var rxSocket: ServerSocket? = null
     private val notifSeq = AtomicInteger(2100)
+
+    private sealed class PipeMsg {
+        class FileStart(val idx: Int, val item: ResolvedUri) : PipeMsg()
+        class Chunk(val buf: ByteArray, val len: Int, val name: String) : PipeMsg()
+        class FileEnd(val digest: ByteArray) : PipeMsg()
+        data object StreamDone : PipeMsg()
+        class StreamError(val err: Throwable) : PipeMsg()
+    }
 
     private val _activeProgress = MutableStateFlow<ShareProgress?>(null)
     val activeProgress: StateFlow<ShareProgress?> = _activeProgress
@@ -91,6 +102,7 @@ object ShareTransport {
 
     private fun tuneSocket(sock: Socket) {
         runCatching { sock.tcpNoDelay = true }
+        runCatching { sock.trafficClass = 0x08 }
         runCatching { sock.sendBufferSize = IO_BUF_BYTES }
         runCatching { sock.receiveBufferSize = IO_BUF_BYTES }
         sock.soTimeout = 30_000
@@ -148,54 +160,111 @@ object ShareTransport {
                 var sentTotal = 0L
                 var lastEmitNs = 0L
                 var lastPct = -1
-                val buf = ByteArray(ShareCrypto.CHUNK_SIZE)
                 val firstProgress = ShareProgress("tx", resolved[0].name, 0, 0.0, 0L, totalBytes)
                 _activeProgress.value = firstProgress
                 onProgress(firstProgress)
 
-                resolved.forEachIndexed { idx, item ->
-                    currentCoroutineContext().ensureActive()
-                    val startMeta = JSONObject()
-                        .put("index", idx)
-                        .put("name", item.name)
-                        .put("size", item.size)
-                        .put("mime", item.mime)
-                        .toString()
-                        .toByteArray(Charsets.UTF_8)
-                    txSeq = txCodec.encryptAndWrite(
-                        out, txSeq, ShareCrypto.FRAME_FILE_START, startMeta,
-                    )
-
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    val stream = ctx.contentResolver.openInputStream(item.uri)
-                        ?: throw IllegalStateException("Cannot read ${item.name}")
-                    BufferedInputStream(stream, IO_BUF_BYTES).use { bin ->
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val n = bin.read(buf)
-                            if (n <= 0) break
-                            digest.update(buf, 0, n)
-                            txSeq = txCodec.encryptAndWrite(
-                                out, txSeq, ShareCrypto.FRAME_FILE_CHUNK, buf, n,
-                            )
-                            sentTotal += n
-                            val pct = if (totalBytes > 0) ((sentTotal.coerceAtMost(totalBytes) * 100) / totalBytes).toInt() else 100
-                            val nowNs = System.nanoTime()
-                            if (pct >= lastPct + 2 || (nowNs - lastEmitNs) >= 180_000_000L || sentTotal >= totalBytes) {
-                                lastPct = pct
-                                lastEmitNs = nowNs
-                                val elapsedSec = (nowNs - startedNs) / 1_000_000_000.0
-                                val mbps = if (elapsedSec > 0.001) (sentTotal / (1024.0 * 1024.0)) / elapsedSec else 0.0
-                                val prog = ShareProgress("tx", item.name, pct, mbps, sentTotal, totalBytes)
-                                _activeProgress.value = prog
-                                onProgress(prog)
+                // Pipelined producer-consumer: overlaps flash storage IO + SHA-256 with AES-GCM + Wi-Fi TX.
+                val emptyPool = ArrayBlockingQueue<ByteArray>(PIPELINE_SLOTS).apply {
+                    repeat(PIPELINE_SLOTS) { add(ByteArray(ShareCrypto.CHUNK_SIZE)) }
+                }
+                val readyQueue = ArrayBlockingQueue<PipeMsg>(PIPELINE_SLOTS * 2 + 4)
+                val stopped = AtomicBoolean(false)
+                val readerThread = Thread({
+                    try {
+                        resolved.forEachIndexed { idx, item ->
+                            if (stopped.get()) return@Thread
+                            readyQueue.put(PipeMsg.FileStart(idx, item))
+                            val digest = MessageDigest.getInstance("SHA-256")
+                            val stream = ctx.contentResolver.openInputStream(item.uri)
+                                ?: throw IllegalStateException("Cannot read ${item.name}")
+                            BufferedInputStream(stream, IO_BUF_BYTES).use { bin ->
+                                while (!stopped.get()) {
+                                    val buf = emptyPool.take()
+                                    if (stopped.get()) break
+                                    var filled = 0
+                                    while (filled < buf.size && !stopped.get()) {
+                                        val n = bin.read(buf, filled, buf.size - filled)
+                                        if (n <= 0) break
+                                        filled += n
+                                    }
+                                    if (filled <= 0) {
+                                        emptyPool.offer(buf)
+                                        break
+                                    }
+                                    digest.update(buf, 0, filled)
+                                    readyQueue.put(PipeMsg.Chunk(buf, filled, item.name))
+                                }
+                            }
+                            if (!stopped.get()) {
+                                readyQueue.put(PipeMsg.FileEnd(digest.digest()))
                             }
                         }
+                        if (!stopped.get()) readyQueue.put(PipeMsg.StreamDone)
+                    } catch (t: Throwable) {
+                        if (!stopped.get()) {
+                            readyQueue.clear()
+                            readyQueue.offer(PipeMsg.StreamError(t))
+                        }
                     }
+                }, "NexusShareDiskReader").apply {
+                    isDaemon = true
+                    start()
+                }
 
-                    txSeq = txCodec.encryptAndWrite(
-                        out, txSeq, ShareCrypto.FRAME_FILE_END, digest.digest(),
-                    )
+                try {
+                    loop@ while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val msg = readyQueue.poll(150, TimeUnit.MILLISECONDS) ?: continue
+                        when (msg) {
+                            is PipeMsg.FileStart -> {
+                                val startMeta = JSONObject()
+                                    .put("index", msg.idx)
+                                    .put("name", msg.item.name)
+                                    .put("size", msg.item.size)
+                                    .put("mime", msg.item.mime)
+                                    .toString()
+                                    .toByteArray(Charsets.UTF_8)
+                                txSeq = txCodec.encryptAndWrite(
+                                    out, txSeq, ShareCrypto.FRAME_FILE_START, startMeta,
+                                )
+                            }
+                            is PipeMsg.Chunk -> {
+                                txSeq = try {
+                                    txCodec.encryptAndWrite(
+                                        out, txSeq, ShareCrypto.FRAME_FILE_CHUNK, msg.buf, msg.len,
+                                    )
+                                } finally {
+                                    emptyPool.offer(msg.buf)
+                                }
+                                sentTotal += msg.len
+                                val pct = if (totalBytes > 0) ((sentTotal.coerceAtMost(totalBytes) * 100) / totalBytes).toInt() else 100
+                                val nowNs = System.nanoTime()
+                                if (pct >= lastPct + 2 || (nowNs - lastEmitNs) >= 180_000_000L || sentTotal >= totalBytes) {
+                                    lastPct = pct
+                                    lastEmitNs = nowNs
+                                    val elapsedSec = (nowNs - startedNs) / 1_000_000_000.0
+                                    val mbps = if (elapsedSec > 0.001) (sentTotal / (1024.0 * 1024.0)) / elapsedSec else 0.0
+                                    val prog = ShareProgress("tx", msg.name, pct, mbps, sentTotal, totalBytes)
+                                    _activeProgress.value = prog
+                                    onProgress(prog)
+                                }
+                            }
+                            is PipeMsg.FileEnd -> {
+                                txSeq = txCodec.encryptAndWrite(
+                                    out, txSeq, ShareCrypto.FRAME_FILE_END, msg.digest,
+                                )
+                            }
+                            is PipeMsg.StreamDone -> break@loop
+                            is PipeMsg.StreamError -> throw msg.err
+                        }
+                    }
+                } finally {
+                    stopped.set(true)
+                    readerThread.interrupt()
+                    emptyPool.offer(ByteArray(0))
+                    readyQueue.clear()
+                    runCatching { readerThread.join(1000) }
                 }
 
                 txCodec.encryptAndWrite(
@@ -212,7 +281,7 @@ object ShareTransport {
                 val totalSec = ((System.nanoTime() - startedNs) / 1_000_000_000.0).coerceAtLeast(0.001)
                 val avgMbps = (sentTotal / (1024.0 * 1024.0)) / totalSec
                 val label = if (resolved.size == 1) resolved[0].name else "${resolved.size} files (${resolved[0].name})"
-                val detail = String.format(java.util.Locale.US, "Sent to %s · %.1f MB/s", store.pcName, avgMbps)
+                val detail = String.format(java.util.Locale.US, "Synced to %s · %.1f MB/s", store.pcName, avgMbps)
                 val rec = ShareRecord("tx", label, sentTotal, true, detail)
                 recordHistory(rec)
                 Result.success(rec)

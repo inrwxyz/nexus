@@ -79,7 +79,7 @@ class ShareCryptoTest {
     }
 
     @Test
-    fun frameSessionCodecStreamsMultiChunk512KbRoundtrip() {
+    fun frameSessionCodecStreamsMultiChunk960KbRoundtrip() {
         val key = ByteArray(32) { (it * 7 + 3).toByte() }
         val total = ShareCrypto.CHUNK_SIZE * 2 + 12345
         val source = ByteArray(total) { i -> ((i * 31) and 0xFF).toByte() }

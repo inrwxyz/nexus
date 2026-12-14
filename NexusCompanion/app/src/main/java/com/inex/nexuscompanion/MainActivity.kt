@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (!store.shareBgEnabled) {
+        if (!store.isPaired) {
             ShareTransport.stopReceiver()
         }
         super.onDestroy()
@@ -42,20 +42,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        CompanionNotification.update(applicationContext, store)
+        val online = net.capabilities.value.online
+        CompanionNotification.update(applicationContext, store, online)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && store.isPaired) {
             net.configure(store.ip, store.port, store.token, store.udpPort)
-            CompanionNotification.update(applicationContext, store)
             lifecycleScope.launch {
-                net.status()
-                if (store.clipboardSync) {
+                val st = net.status()
+                val isOnline = st != PcState.Offline
+                ShareReceiverService.sync(applicationContext, store, isOnline)
+                if (isOnline && store.clipboardSync) {
                     ClipboardSyncHelper.syncClipboardNow(applicationContext, store, net)
                 }
-                if (store.shareWallpaper) {
+                if (isOnline && store.shareWallpaper) {
                     WallpaperSyncHelper.syncIfEnabled(applicationContext, store, net)
                 }
             }

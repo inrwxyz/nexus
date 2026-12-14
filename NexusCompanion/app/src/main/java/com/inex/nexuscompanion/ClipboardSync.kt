@@ -25,6 +25,7 @@ import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -221,36 +222,29 @@ object ClipboardSyncHelper {
 }
 
 /**
- * Single clean Phone-Link-style status notification showing that the phone is connected to the PC.
- * Users can mute/hide its low-importance channel in Android notification settings if desired.
+ * Single Phone-Link-style notification showing paired connection status (`Connected` / `Disconnected`).
+ * Hidden cleanly when the phone is unpaired.
  */
 object CompanionNotification {
     private const val CHANNEL_ID = "nexus_connection"
-    private const val NOTIF_ID = 4107
+    const val NOTIF_ID = 4107
 
-    fun update(ctx: Context, store: Store) {
+    fun ensureChannel(ctx: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        if (!store.isPaired) {
-            nm.cancel(NOTIF_ID)
-            return
+        val ch = NotificationChannel(
+            CHANNEL_ID,
+            "PC Connection",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "Shows whether Nexus Companion is connected to your PC"
+            setShowBadge(false)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(
-                CHANNEL_ID,
-                "PC Connection",
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = "Shows when Nexus Companion is connected to your PC"
-                setShowBadge(false)
-            }
-            nm.createNotificationChannel(ch)
-        }
+        nm.createNotificationChannel(ch)
+    }
 
+    fun build(ctx: Context, store: Store, online: Boolean): android.app.Notification {
+        ensureChannel(ctx)
         val openIntent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
@@ -261,18 +255,33 @@ object CompanionNotification {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val pc = store.pcName.ifBlank { "Windows PC" }
-        val notif = NotificationCompat.Builder(ctx, CHANNEL_ID)
+        val statusText = if (online) "Connected to $pc" else "Disconnected · $pc"
+        return NotificationCompat.Builder(ctx, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_nexus_logo)
             .setContentTitle("Nexus Companion")
-            .setContentText("Connected to $pc")
+            .setContentText(statusText)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(pi)
             .build()
+    }
+
+    fun update(ctx: Context, store: Store, online: Boolean = true) {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (!store.isPaired) {
+            nm.cancel(NOTIF_ID)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         try {
-            nm.notify(NOTIF_ID, notif)
+            nm.notify(NOTIF_ID, build(ctx, store, online))
         } catch (_: SecurityException) {
         }
     }
@@ -291,6 +300,11 @@ object WallpaperSyncHelper {
     private const val WP_CACHE_NAME = "phone_wallpaper_preview.jpg"
 
     fun hasPermission(ctx: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return Environment.isExternalStorageManager() &&
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_IMAGES) ==
+                PackageManager.PERMISSION_GRANTED
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             return ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_IMAGES) ==
                 PackageManager.PERMISSION_GRANTED
@@ -302,6 +316,10 @@ object WallpaperSyncHelper {
     private fun localCacheFile(ctx: Context): File = File(ctx.filesDir, WP_CACHE_NAME)
 
     fun hasPickedPreview(ctx: Context): Boolean = localCacheFile(ctx).let { it.exists() && it.length() > 0L }
+
+    fun clearLocalCache(ctx: Context) {
+        runCatching { localCacheFile(ctx).delete() }
+    }
 
     fun savePickedUri(ctx: Context, uri: Uri): ByteArray? {
         return try {
@@ -365,10 +383,14 @@ object WallpaperSyncHelper {
     suspend fun syncIfEnabled(ctx: Context, store: Store, net: Net, force: Boolean = false): Boolean {
         if (!store.isPaired || !store.shareWallpaper) return false
         val cache = localCacheFile(ctx)
-        val bytes = if (cache.exists() && cache.length() > 0L) {
+        val liveBytes = readSystemWallpaperBytes(ctx)
+        val bytes = if (liveBytes != null) {
+            if (cache.exists()) runCatching { cache.delete() }
+            liveBytes
+        } else if (cache.exists() && cache.length() > 0L) {
             runCatching { cache.readBytes() }.getOrNull()
         } else {
-            readSystemWallpaperBytes(ctx)
+            null
         } ?: return false
 
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -444,8 +466,17 @@ class ClipboardAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         store = Store(this)
         net = Net()
+        if (store.isPaired) {
+            net.configure(store.ip, store.port, store.token, store.udpPort)
+            scope.launch {
+                val online = net.status() != PcState.Offline
+                CompanionNotification.update(this@ClipboardAccessibilityService, store, online)
+                ShareReceiverService.sync(this@ClipboardAccessibilityService, store, online)
+            }
+        } else {
+            CompanionNotification.cancel(this)
+        }
         startEpochSec = System.currentTimeMillis() / 1000L
-        CompanionNotification.update(this, store)
 
         cm = (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.also {
             it.addPrimaryClipChangedListener(clipListener)

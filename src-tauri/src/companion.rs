@@ -26,6 +26,9 @@ static LAST_PHONE_IP: Mutex<Option<String>> = Mutex::new(None);
 static PHONE_WALLPAPER: Mutex<Option<String>> = Mutex::new(None);
 
 fn wallpaper_cache_path() -> Option<std::path::PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
     let base = std::env::var("LOCALAPPDATA")
         .or_else(|_| std::env::var("APPDATA"))
         .ok()?;
@@ -364,6 +367,7 @@ pub fn handle_bytes(
         }
         ("POST", "/api/companion/clipboard") => clipboard(head, body, stream, state),
         ("POST", "/api/companion/wallpaper") => wallpaper(head, body, stream, state),
+        ("POST", "/api/companion/wallpaper/clear") => wallpaper_clear(head, stream, state),
         ("POST", "/api/companion/terminal") => crate::remote_terminal::handle_http(head, body, stream, state),
         ("POST", "/api/companion/generate_code") => generate_code(stream, state, from_local),
         ("GET", "/api/companion/audio/devices") => audio_devices(head, stream, state),
@@ -622,6 +626,21 @@ fn wallpaper(head: &str, body: &[u8], stream: &mut TcpStream, state: &Arc<Mutex<
     let data_url = format!("data:{mime};base64,{b64}");
     set_cached_wallpaper(Some(data_url));
     emit_pairing_changed(&settings_snapshot);
+    println!("🖼️ Updated phone wallpaper preview ({} bytes)", body.len());
+    respond(stream, 200, "OK", serde_json::json!({ "status": "ok" }));
+}
+
+fn wallpaper_clear(head: &str, stream: &mut TcpStream, state: &Arc<Mutex<AuraSettings>>) {
+    let tok = bearer_token(head).unwrap_or_default();
+    let (token_ok, settings_snapshot) = {
+        let s = state.lock().unwrap();
+        (token_matches(&s, &tok), s.clone())
+    };
+    if !token_ok {
+        return err(stream, 401, "Unauthorized", "Unauthorized");
+    }
+    set_cached_wallpaper(None);
+    emit_pairing_changed(&settings_snapshot);
     respond(stream, 200, "OK", serde_json::json!({ "status": "ok" }));
 }
 
@@ -721,5 +740,43 @@ mod tests {
         assert!(status_resp.contains(r#""touchpad":false"#));
         assert!(status_resp.contains(r#""keyboard_relay":false"#));
         assert!(status_resp.contains(r#""remote_terminal":false"#));
+    }
+
+    #[test]
+    fn wallpaper_endpoint_validates_payload_updates_and_clears() {
+        let mut s = AuraSettings::default();
+        s.companion.auth_token = Some("tok-wp-test".into());
+        set_cached_wallpaper(None);
+
+        // Unauthorized -> 401
+        let (ok, resp) = invoke_companion_http(
+            "POST /api/companion/wallpaper HTTP/1.1\r\nContent-Type: image/jpeg\r\n\r\n",
+            b"\xFF\xD8\xFF\xE0test",
+            s.clone(),
+        );
+        assert!(ok);
+        assert!(resp.starts_with("HTTP/1.1 401"));
+
+        // > 64 KB valid JPEG up to 512 KB -> 200 OK & stored in pairing_info/status
+        let mut large_jpeg = vec![0xFFu8, 0xD8, 0xFF, 0xE0];
+        large_jpeg.resize(90_000, 0x42);
+        let (ok, resp) = invoke_companion_http(
+            "POST /api/companion/wallpaper HTTP/1.1\r\nAuthorization: Bearer tok-wp-test\r\nContent-Type: image/jpeg\r\n\r\n",
+            &large_jpeg,
+            s.clone(),
+        );
+        assert!(ok);
+        assert!(resp.starts_with("HTTP/1.1 200"));
+        assert!(pairing_info(&s)["wallpaper"].as_str().unwrap_or("").starts_with("data:image/jpeg;base64,"));
+
+        // Clear removes cached wallpaper
+        let (ok, resp) = invoke_companion_http(
+            "POST /api/companion/wallpaper/clear HTTP/1.1\r\nAuthorization: Bearer tok-wp-test\r\n\r\n",
+            b"",
+            s.clone(),
+        );
+        assert!(ok);
+        assert!(resp.starts_with("HTTP/1.1 200"));
+        assert!(pairing_info(&s)["wallpaper"].is_null());
     }
 }

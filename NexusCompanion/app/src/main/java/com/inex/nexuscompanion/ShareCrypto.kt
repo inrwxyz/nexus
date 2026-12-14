@@ -37,7 +37,7 @@ object ShareCrypto {
     const val PUB_KEY_LEN = 65
     const val SALT_LEN = 16
     const val MAC_LEN = 32
-    const val CHUNK_SIZE = 512 * 1024
+    const val CHUNK_SIZE = 960 * 1024
     const val MAX_FRAME_BYTES = 1024 * 1024 + 8192
 
     const val FRAME_MANIFEST: Byte = 0x01

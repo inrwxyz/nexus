@@ -25,7 +25,18 @@ fn get_allowed_origin(request: &str) -> Option<&'static str> {
 }
 
 const DEFAULT_MAX_REQ_BYTES: usize = 65_536;
+const WALLPAPER_MAX_REQ_BYTES: usize = 1024 * 1024;
 const CLIPBOARD_MAX_REQ_BYTES: usize = 16 * 1024 * 1024;
+
+fn max_req_bytes_for_head(head_str: &str) -> usize {
+    if head_str.starts_with("POST /api/companion/clipboard") {
+        CLIPBOARD_MAX_REQ_BYTES
+    } else if head_str.starts_with("POST /api/companion/wallpaper") {
+        WALLPAPER_MAX_REQ_BYTES
+    } else {
+        DEFAULT_MAX_REQ_BYTES
+    }
+}
 
 fn content_type_for_path(rel_path: &str) -> &'static str {
     if rel_path.ends_with(".css") {
@@ -81,9 +92,7 @@ pub fn start_server(settings_state: Arc<Mutex<AuraSettings>>) {
                             if let Some(pos) = raw_buf.windows(4).position(|w| w == b"\r\n\r\n") {
                                 header_end = Some(pos + 4);
                                 let head_str = String::from_utf8_lossy(&raw_buf[..pos]);
-                                if head_str.starts_with("POST /api/companion/clipboard") {
-                                    max_req_bytes = CLIPBOARD_MAX_REQ_BYTES;
-                                }
+                                max_req_bytes = max_req_bytes_for_head(&head_str);
                                 for line in head_str.lines() {
                                     let lower = line.to_ascii_lowercase();
                                     if let Some(val) = lower.strip_prefix("content-length:") {
@@ -120,7 +129,15 @@ pub fn start_server(settings_state: Arc<Mutex<AuraSettings>>) {
 
                     let hend = header_end.unwrap_or(raw_buf.len());
                     let head_str = String::from_utf8_lossy(&raw_buf[..hend]).into_owned();
-                    let body_bytes = if hend < raw_buf.len() { &raw_buf[hend..] } else { &[][..] };
+                    let body_bytes = if hend < raw_buf.len() {
+                        let end = content_length
+                            .map(|len| hend.saturating_add(len))
+                            .unwrap_or(raw_buf.len())
+                            .min(raw_buf.len());
+                        &raw_buf[hend..end]
+                    } else {
+                        &[][..]
+                    };
 
                     // Handle CORS Preflight for Companion / Web API
                     if head_str.starts_with("OPTIONS ") {
@@ -238,4 +255,26 @@ pub fn start_server(settings_state: Arc<Mutex<AuraSettings>>) {
                 });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_size_limits_allow_wallpapers_above_default_cap() {
+        assert_eq!(
+            max_req_bytes_for_head("GET /api/companion/status HTTP/1.1"),
+            DEFAULT_MAX_REQ_BYTES
+        );
+        assert_eq!(
+            max_req_bytes_for_head("POST /api/companion/wallpaper HTTP/1.1"),
+            WALLPAPER_MAX_REQ_BYTES
+        );
+        assert_eq!(
+            max_req_bytes_for_head("POST /api/companion/clipboard HTTP/1.1"),
+            CLIPBOARD_MAX_REQ_BYTES
+        );
+        assert!(max_req_bytes_for_head("POST /api/companion/wallpaper HTTP/1.1") > 512 * 1024);
+    }
 }

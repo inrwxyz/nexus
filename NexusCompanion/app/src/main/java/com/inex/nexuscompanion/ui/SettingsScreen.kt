@@ -3,7 +3,9 @@ package com.inex.nexuscompanion.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -55,11 +57,20 @@ import com.inex.nexuscompanion.CompanionNotification
 import com.inex.nexuscompanion.GradientBadge
 import com.inex.nexuscompanion.LocalNexusColors
 import com.inex.nexuscompanion.Net
+import com.inex.nexuscompanion.NexusColors
+import com.inex.nexuscompanion.PcState
 import com.inex.nexuscompanion.ShareReceiverService
 import com.inex.nexuscompanion.Store
 import com.inex.nexuscompanion.WallpaperSyncHelper
 import kotlinx.coroutines.launch
 import java.util.Locale
+
+private fun Modifier.settingsCard(nx: NexusColors): Modifier =
+    fillMaxWidth()
+        .clip(RoundedCornerShape(20.dp))
+        .background(nx.card)
+        .border(0.75.dp, nx.line, RoundedCornerShape(20.dp))
+        .padding(16.dp)
 
 @Composable
 fun SettingsScreen(
@@ -79,16 +90,13 @@ fun SettingsScreen(
     var autoKey by remember { mutableStateOf(store.autoKeyboard) }
     var clipSync by remember { mutableStateOf(store.clipboardSync) }
     var bgEnabled by remember { mutableStateOf(ClipboardAccessibilityService.isEnabled(ctx)) }
-    var shareBg by remember { mutableStateOf(store.shareBgEnabled) }
     var shareWp by remember { mutableStateOf(store.shareWallpaper) }
     var wpPermOk by remember { mutableStateOf(WallpaperSyncHelper.hasPermission(ctx)) }
-    var wpHasLocal by remember { mutableStateOf(WallpaperSyncHelper.hasPickedPreview(ctx)) }
 
     val wpPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             val saved = WallpaperSyncHelper.savePickedUri(ctx, uri)
-            wpHasLocal = WallpaperSyncHelper.hasPickedPreview(ctx)
             val synced = saved != null && WallpaperSyncHelper.syncIfEnabled(ctx, store, net, force = true)
             Toast.makeText(
                 ctx,
@@ -98,17 +106,25 @@ fun SettingsScreen(
         }
     }
 
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    val wpPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         wpPermOk = WallpaperSyncHelper.hasPermission(ctx)
-        CompanionNotification.update(ctx, store)
-        ShareReceiverService.sync(ctx, store)
         if (shareWp) {
             scope.launch {
                 val ok = WallpaperSyncHelper.syncIfEnabled(ctx, store, net, force = true)
-                if (!ok && !wpHasLocal) {
+                if (ok) {
+                    Toast.makeText(ctx, "Wallpaper synced to PC", Toast.LENGTH_SHORT).show()
+                } else if (wpPermOk) {
                     wpPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
             }
+        }
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        wpPermOk = WallpaperSyncHelper.hasPermission(ctx)
+        ShareReceiverService.sync(ctx, store, caps.online)
+        if (shareWp) {
+            scope.launch { WallpaperSyncHelper.syncIfEnabled(ctx, store, net, force = true) }
         }
     }
 
@@ -117,9 +133,12 @@ fun SettingsScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 bgEnabled = ClipboardAccessibilityService.isEnabled(ctx)
                 wpPermOk = WallpaperSyncHelper.hasPermission(ctx)
-                CompanionNotification.update(ctx, store)
-                if (shareWp && wpPermOk) {
-                    scope.launch { WallpaperSyncHelper.syncIfEnabled(ctx, store, net) }
+                scope.launch {
+                    val isOnline = net.status() != PcState.Offline
+                    ShareReceiverService.sync(ctx, store, isOnline)
+                    if (isOnline && shareWp) {
+                        WallpaperSyncHelper.syncIfEnabled(ctx, store, net)
+                    }
                 }
             }
         }
@@ -129,14 +148,6 @@ fun SettingsScreen(
 
     LaunchedEffect(clipSync) {
         bgEnabled = ClipboardAccessibilityService.isEnabled(ctx)
-    }
-
-    fun requestNotifPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            permLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
-        }
     }
 
     fun enableClipboardSync(on: Boolean) {
@@ -156,8 +167,33 @@ fun SettingsScreen(
             }
             if (missing.isNotEmpty()) permLauncher.launch(missing.toTypedArray())
             bgEnabled = ClipboardAccessibilityService.isEnabled(ctx)
-            CompanionNotification.update(ctx, store)
+            ShareReceiverService.sync(ctx, store, caps.online)
             scope.launch { ClipboardSyncHelper.syncClipboardNow(ctx, store, net, force = true) }
+        }
+    }
+
+    fun requestWallpaperPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !Environment.isExternalStorageManager()) {
+            try {
+                ctx.startActivity(
+                    Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                        data = Uri.parse("package:${ctx.packageName}")
+                    },
+                )
+            } catch (_: Exception) {
+                ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+            return
+        }
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        if (ContextCompat.checkSelfPermission(ctx, perm) != PackageManager.PERMISSION_GRANTED) {
+            wpPermLauncher.launch(arrayOf(perm))
+        } else {
+            wpPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
     }
 
@@ -166,15 +202,20 @@ fun SettingsScreen(
         store.shareWallpaper = on
         if (on) {
             wpPermOk = WallpaperSyncHelper.hasPermission(ctx)
-            wpHasLocal = WallpaperSyncHelper.hasPickedPreview(ctx)
             scope.launch {
                 val ok = WallpaperSyncHelper.syncIfEnabled(ctx, store, net, force = true)
                 if (ok) {
                     Toast.makeText(ctx, "Wallpaper synced to PC", Toast.LENGTH_SHORT).show()
+                } else if (!wpPermOk) {
+                    requestWallpaperPermission()
                 } else {
                     wpPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
             }
+        } else {
+            store.lastWallpaperHash = ""
+            WallpaperSyncHelper.clearLocalCache(ctx)
+            scope.launch { net.clearWallpaper() }
         }
     }
 
@@ -189,7 +230,7 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Card 1: Paired PC + Unpair
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(nx.card).padding(16.dp)) {
+            Column(Modifier.settingsCard(nx)) {
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -199,7 +240,7 @@ fun SettingsScreen(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Paired PC", fontSize = 12.sp, color = nx.tx2)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(nx.greenDot))
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(if (caps.online) nx.greenDot else nx.danger))
                             Text(store.pcName.ifEmpty { "Windows PC" }, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = nx.tx)
                         }
                     }
@@ -211,7 +252,7 @@ fun SettingsScreen(
                                 scope.launch {
                                     net.unpair()
                                     store.clearPairing()
-                                    ShareReceiverService.sync(ctx, store)
+                                    ShareReceiverService.sync(ctx, store, false)
                                     onUnpaired()
                                 }
                             }
@@ -222,34 +263,10 @@ fun SettingsScreen(
                 }
             }
 
-            // Card 2: Nexus Share Background Receiver (opt-in)
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(nx.card).padding(16.dp)) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    GradientBadge(BadgeKind.Share, size = 36.dp)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Receive Files in Background", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = nx.tx)
-                        Text("Optional: allow PC → Phone files while phone is locked", fontSize = 12.sp, color = nx.tx2)
-                    }
-                    NexusSwitch(
-                        checked = shareBg,
-                        onCheckedChange = {
-                            shareBg = it
-                            store.shareBgEnabled = it
-                            if (it) requestNotifPermissionIfNeeded()
-                            ShareReceiverService.sync(ctx, store)
-                        },
-                    )
-                }
-            }
-
-            // Card 3: Cursor Speed
+            // Card 2: Cursor Speed
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(nx.card).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier.settingsCard(nx),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -260,16 +277,18 @@ fun SettingsScreen(
                     Text("Cursor Speed", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = nx.tx, modifier = Modifier.weight(1f))
                     Text(String.format(Locale.US, "%.1f×", speed), fontSize = 12.5.sp, color = nx.tx2)
                 }
-                Slider(
-                    value = speed,
-                    onValueChange = onSpeed,
-                    valueRange = 0.5f..2.5f,
-                    colors = SliderDefaults.colors(thumbColor = nx.acc, activeTrackColor = nx.acc, inactiveTrackColor = nx.card2),
-                )
+                Box(Modifier.fillMaxWidth().height(34.dp), contentAlignment = Alignment.Center) {
+                    Slider(
+                        value = speed,
+                        onValueChange = onSpeed,
+                        valueRange = 0.5f..2.5f,
+                        colors = SliderDefaults.colors(thumbColor = nx.acc, activeTrackColor = nx.acc, inactiveTrackColor = nx.card2),
+                    )
+                }
             }
 
-            // Card 4: Auto-open Keyboard
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(nx.card).padding(16.dp)) {
+            // Card 3: Auto-open Keyboard
+            Column(Modifier.settingsCard(nx)) {
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -279,7 +298,7 @@ fun SettingsScreen(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Auto-open Keyboard", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = nx.tx)
                         Text(
-                            if (caps.keyboardRelay) "Off = manual tap on “Keys”" else "Off (Keyboard Relay disabled in PC settings)",
+                            if (caps.keyboardRelay) "Off = manual tap on “Keys”" else "Off in PC Phone Link settings",
                             fontSize = 12.sp,
                             color = nx.tx2,
                         )
@@ -298,54 +317,10 @@ fun SettingsScreen(
                 }
             }
 
-            // Card 4b: Live PC Phone Link Controls (shows Off clearly instead of vanishing)
+            // Card 4: Clipboard Sync
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(nx.card).padding(16.dp),
+                Modifier.settingsCard(nx),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    GradientBadge(BadgeKind.Tune, size = 36.dp)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("PC Phone Link Features", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = nx.tx)
-                        Text("Synced live from your PC settings", fontSize = 12.sp, color = nx.tx2)
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        "Trackpad" to caps.touchpad,
-                        "Keyboard" to caps.keyboardRelay,
-                        "Terminal" to caps.remoteTerminal,
-                    ).forEach { (label, on) ->
-                        Column(
-                            Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(nx.card2)
-                                .border(0.75.dp, nx.line, RoundedCornerShape(12.dp))
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(label, fontSize = 11.5.sp, color = nx.tx2)
-                            Text(
-                                if (on) "On" else "Off",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (on) nx.tx else nx.tx2,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Card 5: Clipboard Sync
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(nx.card).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -364,14 +339,8 @@ fun SettingsScreen(
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     ) {
-                        Text(
-                            if (bgEnabled) "Background auto-sync active" else "Enable Accessibility for automatic background sync",
-                            fontSize = 12.sp,
-                            color = if (bgEnabled) nx.green else nx.tx2,
-                            modifier = Modifier.weight(1f),
-                        )
                         if (!bgEnabled) {
                             Box(
                                 Modifier
@@ -380,13 +349,14 @@ fun SettingsScreen(
                                     .plainClick { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                             ) {
-                                Text("Enable", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = nx.onp)
+                                Text("Enable Auto-Sync", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = nx.onp)
                             }
                         }
                         Box(
                             Modifier
                                 .clip(CircleShape)
                                 .background(nx.card2)
+                                .border(0.75.dp, nx.line, CircleShape)
                                 .plainClick {
                                     bgEnabled = ClipboardAccessibilityService.isEnabled(ctx)
                                     scope.launch {
@@ -398,7 +368,7 @@ fun SettingsScreen(
                                         ).show()
                                     }
                                 }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
                         ) {
                             Text("Sync Now", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = nx.tx)
                         }
@@ -406,9 +376,9 @@ fun SettingsScreen(
                 }
             }
 
-            // Card 6: Phone Wallpaper preview on PC
+            // Card 5: Phone Wallpaper preview on PC
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(nx.card).padding(16.dp),
+                Modifier.settingsCard(nx),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
@@ -420,26 +390,27 @@ fun SettingsScreen(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Show Wallpaper on PC", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = nx.tx)
                         Text(
-                            if (shareWp && (caps.hasWallpaper || wpHasLocal)) "Showing inside PC pairing frame" else "Pick an image or mirror phone wallpaper to PC",
+                            "Mirror your phone wallpaper inside PC Phone Link",
                             fontSize = 12.sp,
                             color = nx.tx2,
                         )
                     }
                     NexusSwitch(checked = shareWp, onCheckedChange = { toggleShareWallpaper(it) })
                 }
-                if (shareWp) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+
+                if (shareWp && !caps.hasWallpaper && !wpPermOk && !WallpaperSyncHelper.hasPickedPreview(ctx)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
                         Box(
                             Modifier
                                 .clip(CircleShape)
-                                .background(nx.card2)
-                                .border(0.75.dp, nx.line, CircleShape)
-                                .plainClick {
-                                    wpPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                }
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                                .background(nx.pri)
+                                .plainClick { requestWallpaperPermission() }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
                         ) {
-                            Text(if (wpHasLocal) "Change Image" else "Pick Image", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = nx.tx)
+                            Text("Grant Access", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = nx.onp)
                         }
                     }
                 }

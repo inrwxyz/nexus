@@ -282,14 +282,33 @@ export function initCompanionFeature(): void {
     void saveSettings('Remote terminal access granted');
   });
 
-  void listen<{ paired?: boolean }>('companion-pairing-changed', ev => {
+  const refreshIfVisible = (): void => {
+    const page = $('#page-companion');
+    if (!document.hidden && navState.curModule === 'companion' && page?.classList.contains('on')) {
+      void refreshCompanionPairingUI();
+    }
+  };
+
+  void listen<PairingInfo>('companion-pairing-changed', ev => {
     const p = ev?.payload;
     if (!p) return;
     if (!p.paired) {
       showToast('Phone unpaired');
     }
-    void refreshCompanionPairingUI();
+    renderPairingCard(p);
+    if (p.wallpaper === undefined) {
+      void refreshCompanionPairingUI();
+    }
     emit('companion:pairing-changed', { paired: Boolean(p.paired) });
+  });
+
+  window.addEventListener('focus', refreshIfVisible);
+  document.addEventListener('visibilitychange', refreshIfVisible);
+
+  const wpImg = $<HTMLImageElement>('#comp-phone-wallpaper');
+  wpImg?.addEventListener('error', () => {
+    wpImg.hidden = true;
+    wpImg.removeAttribute('src');
   });
 
   sliderSens?.addEventListener('input', () => {
