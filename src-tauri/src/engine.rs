@@ -115,9 +115,14 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
                         continue;
                     }
 
-                    let (current_wake, anim_on, island_on) = {
+                    let (current_wake, anim_on, sys_island_on, island_on) = {
                         let s = settings_state.lock().unwrap();
-                        (s.wake_word.clone(), s.voice_animations, s.show_on_island)
+                        (
+                            s.wake_word.clone(),
+                            s.voice_animations,
+                            s.island_animations,
+                            s.show_on_island,
+                        )
                     };
 
                     let matched_cmd = std::iter::once(raw)
@@ -127,8 +132,8 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
 
                     if let Some(cmd) = matched_cmd {
                         // Zero runtime polling: routing follows the user's saved toggle directly.
-                        let use_island = anim_on && island_on;
-                        let use_pill = anim_on && !island_on;
+                        let use_island = anim_on && sys_island_on && island_on;
+                        let use_pill = anim_on && !use_island;
 
                         if cmd.is_empty() {
                             sound::play_wake_chime();

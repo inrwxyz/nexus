@@ -1,5 +1,5 @@
 import { defineConfig, type Plugin } from 'vite';
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,11 +22,13 @@ function nexusStaticAssetsPlugin(): Plugin {
         mkdirSync(outSub, { recursive: true });
         copyFileSync(overlayCssSrc, join(outSub, 'overlay.css'));
       }
-      const logoSrc = join(uiDir, 'assets', 'nexus-logo.png');
-      if (existsSync(logoSrc)) {
+      const assetsSrc = join(uiDir, 'assets');
+      if (existsSync(assetsSrc)) {
         const outAssets = join(distDir, 'assets');
         mkdirSync(outAssets, { recursive: true });
-        copyFileSync(logoSrc, join(outAssets, 'nexus-logo.png'));
+        for (const name of readdirSync(assetsSrc)) {
+          copyFileSync(join(assetsSrc, name), join(outAssets, name));
+        }
       }
     },
   };

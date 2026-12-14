@@ -1,7 +1,6 @@
 <resources>
     <style name="Theme.Nexus" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowSplashScreenBackground">#000000</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_nexus_logo</item>
+        <item name="android:windowBackground">#F5F5F7</item>
     </style>
     <style name="Theme.Nexus.Translucent" parent="android:Theme.Translucent.NoTitleBar">
         <item name="android:windowAnimationStyle">@null</item>

@@ -24,6 +24,8 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
   '.svg': 'image/svg+xml',
 };
 
@@ -65,6 +67,7 @@ function installTauriMock() {
     let settingsState = {
       wake_word: 'hey google',
       voice_animations: true,
+      island_animations: true,
       show_on_island: false,
       launch_at_login: false,
       auto_updater: true,
@@ -84,7 +87,9 @@ function installTauriMock() {
       companion: {
         voice_relay: true,
         touchpad: true,
+        keyboard_relay: true,
         remote_terminal: false,
+        island_animation: true,
         sensitivity: 1.2,
         paired_device: 'RMX5070',
         auth_token: 'mock-token-123456',
@@ -103,12 +108,23 @@ function installTauriMock() {
               return true;
             case 'get_mic_mute':
               return false;
+            case 'get_audio_input_name':
+              return 'Microphone (Studio Audio)';
+            case 'get_app_version':
+              return '2.0.7';
             case 'toggle_mic_mute':
               return true;
             case 'get_circle_search_status':
               return { enabled: true, on_screen_trigger: false, hotkey: 'Ctrl+Shift+S' };
             case 'get_companion_pairing_info':
               return { paired: false, device: null };
+            case 'nexus_share_get_info':
+              return {
+                save_dir: 'Downloads\\Nexus Share',
+                port: 41782,
+                phone_port: 41783,
+                active: false,
+              };
             case 'generate_companion_qr':
               return {
                 paired: false,
@@ -182,34 +198,104 @@ async function run() {
     await page.goto(`${baseUrl}/settings.html`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(350);
 
-    // 1. Voice Home (verify uniform 4-section sidebar box heights)
-    const modBoxesUniform = await page.evaluate(() => {
-      const boxes = Array.from(document.querySelectorAll('#modules .mod')).map(el => {
+    // 1. Verify clean flat 7-item sidebar (no group headers, no status dots) + clean Voice mic UI
+    const navCheck = await page.evaluate(() => {
+      const groupHeaders = document.querySelectorAll('#modules .gl').length;
+      const dotIndicators = document.querySelectorAll('#modules .dot-ind').length;
+      const items = Array.from(document.querySelectorAll('#modules .nv')).map(el => {
         const r = el.getBoundingClientRect();
-        return { w: Math.round(r.width), h: Math.round(r.height) };
+        return { nav: el.getAttribute('data-nav'), w: Math.round(r.width), h: Math.round(r.height) };
       });
-      if (boxes.length !== 4) return false;
-      return boxes.every(b => b.w === boxes[0].w && b.h === boxes[0].h);
+      const uniform = items.length === 7 && items.every(b => b.w === items[0].w && b.h === items[0].h);
+      const micDevice = document.getElementById('voice-mic-device')?.textContent || '';
+      const micSubHidden = Boolean(document.getElementById('voice-mic-sub')?.hidden);
+      const hasVoiceMicBadge = Boolean(document.getElementById('voice-mic-badge'));
+      const hasSecondMuteBtn = Boolean(document.getElementById('btn-toggle-mic-voice'));
+      return {
+        groupHeaders,
+        dotIndicators,
+        uniform,
+        items,
+        micDevice,
+        micSubHidden,
+        hasVoiceMicBadge,
+        hasSecondMuteBtn,
+      };
     });
-    if (!modBoxesUniform) throw new Error('Expected all 4 sidebar module boxes to have identical dimensions');
-    results.push(comparePng('01_voice_home.png', await page.screenshot()));
+    if (navCheck.groupHeaders !== 0) {
+      throw new Error(`Expected flat sidebar with 0 group headers, got ${navCheck.groupHeaders}`);
+    }
+    if (navCheck.dotIndicators !== 0) {
+      throw new Error(`Expected 0 sidebar dots, got ${navCheck.dotIndicators}`);
+    }
+    if (!navCheck.uniform) {
+      throw new Error(`Expected 7 uniform sidebar items, got ${JSON.stringify(navCheck.items)}`);
+    }
+    if (navCheck.micDevice !== 'Microphone (Studio Audio)') {
+      throw new Error(`Expected detected mic name, got "${navCheck.micDevice}"`);
+    }
+    if (!navCheck.micSubHidden || navCheck.hasVoiceMicBadge || navCheck.hasSecondMuteBtn) {
+      throw new Error(`Unexpected redundant mic status controls: ${JSON.stringify(navCheck)}`);
+    }
+    results.push(comparePng('01_voice.png', await page.screenshot()));
 
-    // 2. Circle to Search
-    await page.click('.mod[data-module="search"]');
+    // 2. Commands
+    await page.click('.nv[data-nav="commands"]');
     await page.waitForTimeout(200);
-    results.push(comparePng('02_circle_search.png', await page.screenshot()));
+    results.push(comparePng('02_commands.png', await page.screenshot()));
 
-    // 3. Phone Link Pairing (starts unpaired & idle without pre-generated QR, generates on click)
-    await page.click('.mod[data-module="companion"]');
+    // 3. Circle to Search (clickable banner, no standalone Launch Now button)
+    await page.click('.nv[data-nav="search"]');
+    await page.waitForTimeout(200);
+    const hasClickableCard = (await page.locator('#btn-cs-launch.pv-launch').count()) === 1;
+    if (!hasClickableCard) throw new Error('Expected clickable #btn-cs-launch preview card');
+    results.push(comparePng('03_circle_search.png', await page.screenshot()));
+
+    // 4. Phone Link (QR stays idle until Generate QR is clicked; no Connected text or redundant Enable Phone Link row)
+    await page.click('.nv[data-nav="companion"]');
     await page.waitForTimeout(250);
-    const qrIdleVisible = await page.isVisible('#comp-qr-idle');
-    const qrActiveHidden = !(await page.isVisible('#comp-qr-active'));
-    if (!qrIdleVisible || !qrActiveHidden) {
+    const companionCheck = await page.evaluate(() => {
+      const qrIdleVisible = document.getElementById('comp-qr-idle')?.offsetParent !== null;
+      const qrActiveEl = document.getElementById('comp-qr-active');
+      const qrActiveHidden = Boolean(qrActiveEl?.hidden);
+      const pairedText = document.getElementById('row-comp-paired')?.textContent || '';
+      const hasEnablePhoneLinkRow = Array.from(document.querySelectorAll('#page-companion .t')).some(
+        el => el.textContent?.trim() === 'Enable Phone Link'
+      );
+      const hasHeyGoogleRelay = Array.from(document.querySelectorAll('#page-companion .t')).some(
+        el => el.textContent?.includes('Hey Google Voice Relay')
+      );
+      const hasKeyboardRelay = Boolean(document.getElementById('toggle-comp-keyboard'));
+      const hasCompIsland = Boolean(document.getElementById('toggle-comp-island'));
+      const hasShareZone = Boolean(document.getElementById('comp-share-dropzone')) && Boolean(document.getElementById('btn-share-pick'));
+      return {
+        qrIdleVisible,
+        qrActiveHidden,
+        hasConnectedText: /\bConnected\b/i.test(pairedText),
+        hasEnablePhoneLinkRow,
+        hasHeyGoogleRelay,
+        hasKeyboardRelay,
+        hasCompIsland,
+        hasShareZone,
+      };
+    });
+    if (!companionCheck.qrIdleVisible || !companionCheck.qrActiveHidden) {
       throw new Error('Expected Phone Link QR to stay hidden until Generate QR is clicked');
     }
-    results.push(comparePng('03_phone_link_pairing.png', await page.screenshot()));
+    if (companionCheck.hasConnectedText) {
+      throw new Error('Unexpected "Connected" text still present in Phone Link paired row');
+    }
+    if (companionCheck.hasEnablePhoneLinkRow || companionCheck.hasHeyGoogleRelay) {
+      throw new Error('Removed Phone Link toggle row should not be present');
+    }
+    if (!companionCheck.hasKeyboardRelay || !companionCheck.hasCompIsland) {
+      throw new Error('Expected Keyboard Relay and Animation on Island toggles inside Phone Link');
+    }
+    if (!companionCheck.hasShareZone) {
+      throw new Error('Expected Nexus Share card controls inside Phone Link page');
+    }
+    results.push(comparePng('04_phone_link.png', await page.screenshot()));
 
-    // Verify clicking Generate QR renders unclipped SVG inside #comp-qr
     await page.click('#btn-comp-gen-qr');
     await page.waitForTimeout(150);
     const qrBoundsOk = await page.evaluate(() => {
@@ -226,17 +312,49 @@ async function run() {
     if (!qrBoundsOk) throw new Error('Generated QR SVG clipped or missing padding inside #comp-qr');
     await page.click('#btn-comp-hide-qr');
 
-    // 4. Phone Link -> Features subsection (no Gamepad tab)
-    const hasGamepadTab = (await page.locator('#subnav .tab[data-tab="gamepad"]').count()) > 0;
-    if (hasGamepadTab) throw new Error('Gamepad tab should be removed from Phone Link');
-    await page.click('#subnav .tab[data-tab="features"]');
-    await page.waitForTimeout(200);
-    results.push(comparePng('04_phone_link_features.png', await page.screenshot()));
-
-    // 5. Screen Mirror (Connect)
-    await page.click('.mod[data-module="scrcpy"]');
+    // 5. Screen Mirror
+    await page.click('.nv[data-nav="scrcpy"]');
     await page.waitForTimeout(250);
     results.push(comparePng('05_screen_mirror.png', await page.screenshot()));
+
+    // 6. System (verify Active Modules switch + divider ::before rules exist)
+    await page.click('.nv[data-nav="system"]');
+    await page.waitForTimeout(200);
+    const sysCheck = await page.evaluate(() => {
+      const slots = Array.from(document.querySelectorAll('#sys-modules-card .mod-sys-slot'));
+      const secondDivider = slots[1] ? getComputedStyle(slots[1], '::before').content : '';
+      const hasCompanionSwitch = Boolean(document.querySelector('#sys-companion input[data-mod-enabled="companion"]'));
+      return { slotCount: slots.length, secondDivider, hasCompanionSwitch };
+    });
+    if (sysCheck.slotCount !== 4 || !sysCheck.hasCompanionSwitch || sysCheck.secondDivider === 'none') {
+      throw new Error(`System Active Modules structure check failed: ${JSON.stringify(sysCheck)}`);
+    }
+    results.push(comparePng('06_system.png', await page.screenshot()));
+
+    // 7. About (verify top Developer row + avatar loaded, no Companion APK Verified or How Nexus Works)
+    await page.click('.nv[data-nav="about"]');
+    await page.waitForTimeout(250);
+    const aboutCheck = await page.evaluate(() => {
+      const img = document.getElementById('inex-dev-avatar');
+      const loaded = img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0;
+      const aboutText = document.getElementById('page-about')?.textContent || '';
+      return {
+        loaded,
+        hasCompanionVerified: aboutText.includes('Companion APK Status'),
+        hasHowNexusWorks: aboutText.includes('How Nexus Works'),
+      };
+    });
+    if (!aboutCheck.loaded) throw new Error('Expected Inexorion avatar image to load cleanly');
+    if (aboutCheck.hasCompanionVerified || aboutCheck.hasHowNexusWorks) {
+      throw new Error(`Removed sections still present on About: ${JSON.stringify(aboutCheck)}`);
+    }
+    results.push(comparePng('07_about.png', await page.screenshot()));
+
+    // 8. Light theme verification
+    await page.click('.nv[data-nav="system"]');
+    await page.click('.theme-opt[data-theme-opt="light"]');
+    await page.waitForTimeout(200);
+    results.push(comparePng('08_system_light.png', await page.screenshot()));
 
     if (captureMode) {
       console.log(`Captured ${results.length} views from ${targetSubdir}/ -> ${goldenDir}`);

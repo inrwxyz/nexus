@@ -6,7 +6,6 @@ import { csState } from '../../core/state.js';
 import { showToast } from '../../core/toast.js';
 import { cleanOptionLabel, initDropdowns } from '../../core/navigation.js';
 import { saveSettings, syncAllUI } from '../../core/settings-store.js';
-import { buildCircleSearchPages } from './pages.js';
 
 interface CircleSearchStatus {
   enabled: boolean;
@@ -79,7 +78,7 @@ function syncCircleSearchUI(): void {
   if (selAct) selAct.value = csState.default_action || 'ask';
   if (selLang) selLang.value = csState.target_lang || 'bn';
   if (selTrMode) selTrMode.value = csState.translate_mode || 'in_place';
-  if (badge) badge.innerHTML = `<i></i>${csState.hotkey || 'Ctrl+Shift+S'}`;
+  if (badge) badge.textContent = csState.hotkey || 'Ctrl+Shift+S';
 }
 
 export async function refreshCircleSearchStatus(): Promise<void> {
@@ -90,17 +89,23 @@ export async function refreshCircleSearchStatus(): Promise<void> {
     const badge = $('#cs-status-badge');
     const sub = $('#cs-hotkey-sub');
     if (badge) {
-      if (!st.enabled) badge.innerHTML = '<i></i>Off (disabled in System)';
+      badge.classList.toggle('muted', !st.enabled || Boolean(st.hotkey_error));
+      badge.classList.toggle('ok', st.enabled && !st.hotkey_error);
+      if (!st.enabled) badge.innerHTML = '<i></i>Off';
       else if (st.hotkey_error) {
         badge.innerHTML = `<i></i>Hotkey issue · Trigger Pill: ${st.on_screen_trigger ? 'On' : 'Off'}`;
       } else {
-        badge.innerHTML = `<i></i>Ready · ${st.hotkey || csState.hotkey}`;
+        badge.innerHTML = '<i></i>Ready';
       }
     }
     if (sub) {
-      sub.textContent = st.hotkey_error
-        ? `Registration failed: ${st.hotkey_error}`
-        : 'Press shortcut anywhere to freeze and circle';
+      if (st.hotkey_error) {
+        sub.textContent = `Registration failed: ${st.hotkey_error}`;
+        sub.hidden = false;
+      } else {
+        sub.textContent = '';
+        sub.hidden = true;
+      }
     }
   } catch {
     /* ignore outside Tauri */
@@ -124,7 +129,6 @@ function bindDropdownControl(
 }
 
 export function initCircleSearchFeature(): void {
-  buildCircleSearchPages();
   initDropdowns();
 
   const pill = $<HTMLInputElement>('#toggle-cs-pill');

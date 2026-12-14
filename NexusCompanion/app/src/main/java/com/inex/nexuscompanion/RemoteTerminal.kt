@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.inex.nexuscompanion.ui.plainClick
 import kotlinx.coroutines.launch
 
 private data class TerminalEntry(val cmd: String, val output: String, val exitCode: Int, val isError: Boolean)
@@ -127,7 +128,7 @@ fun RemoteTerminalView(net: Net, onExit: () -> Unit) {
                 .weight(1f)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
-                .background(Color(0xFF0A0B0D))
+                .background(Color(0xFF050507))
                 .border(1.dp, nx.line, RoundedCornerShape(20.dp))
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -146,7 +147,7 @@ fun RemoteTerminalView(net: Net, onExit: () -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         "PS > ${e.cmd}",
-                        color = Color(0xFF5EEAD4),
+                        color = Color(0xFFF5F5F7),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,

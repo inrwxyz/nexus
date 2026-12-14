@@ -24,7 +24,7 @@ export function initScrcpyFeature(): void {
   const isEnabled = (): boolean => Boolean(modState.scrcpy?.enabled);
 
   function setControlsSuspended(suspended: boolean): void {
-    ['#page-scrcpy-connect', '#page-scrcpy-config'].forEach(sel => {
+    ['#scrcpy-connect-card', '#scrcpy-config-card'].forEach(sel => {
       const sec = $(sel);
       if (!sec) return;
       $$<HTMLButtonElement | HTMLInputElement>('button, input', sec).forEach(el => {
@@ -252,7 +252,7 @@ export function initScrcpyFeature(): void {
     await adb.refreshDevices();
   }
 
-  async function handleScrcpyTab(tab?: string): Promise<void> {
+  async function handleScrcpyTab(_tab?: string): Promise<void> {
     await ensurePrefsLoaded();
     paintScrcpyPrefs(prefs);
     if (!isEnabled()) {
@@ -260,8 +260,8 @@ export function initScrcpyFeature(): void {
       return;
     }
     setControlsSuspended(false);
-    if (!tab || tab === 'connect') await adb.refreshDevices();
-    else await refreshStatus();
+    await adb.refreshDevices();
+    await refreshStatus();
   }
 
   function stopAll(): void {

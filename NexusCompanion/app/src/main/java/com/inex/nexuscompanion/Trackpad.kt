@@ -1,13 +1,13 @@
 package com.inex.nexuscompanion
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
+import android.widget.Toast
+import com.inex.nexuscompanion.ui.findActivity
+import com.inex.nexuscompanion.ui.plainClick
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -81,12 +81,6 @@ private const val NATURAL_SCROLL = true
 private const val TAP_MAX_MS = 320L
 private const val HOLD_MS = 350L
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
-
 @Composable
 fun TrackpadScreen(
     net: Net,
@@ -94,6 +88,8 @@ fun TrackpadScreen(
     enabled: Boolean,
     locked: Boolean,
     autoKeyboard: Boolean = false,
+    pcTrackpadOn: Boolean = true,
+    pcKeyboardOn: Boolean = true,
     onOpenDrawer: () -> Unit,
     onLockedChange: (Boolean) -> Unit,
     onToggle: () -> Unit,
@@ -102,14 +98,19 @@ fun TrackpadScreen(
     val view = LocalView.current
     val ctx = LocalContext.current
     val userSpeed by rememberUpdatedState(speed)
+    val effectivePadOn = enabled && pcTrackpadOn
 
     var keyboardOpen by remember { mutableStateOf(false) }
     var textInput by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    DisposableEffect(autoKeyboard) {
-        net.onAutoKeyboard = if (autoKeyboard) { open -> keyboardOpen = open } else null
+    LaunchedEffect(pcKeyboardOn) {
+        if (!pcKeyboardOn) keyboardOpen = false
+    }
+
+    DisposableEffect(autoKeyboard, pcKeyboardOn) {
+        net.onAutoKeyboard = if (autoKeyboard && pcKeyboardOn) { open -> keyboardOpen = open } else null
         onDispose { net.onAutoKeyboard = null }
     }
 
@@ -191,16 +192,22 @@ fun TrackpadScreen(
                 Row(
                     Modifier
                         .clip(pillShape)
-                        .background(if (keyboardOpen) nx.pri else nx.card2)
-                        .border(1.dp, if (keyboardOpen) nx.pri else nx.line, pillShape)
-                        .plainClick { keyboardOpen = !keyboardOpen }
+                        .background(if (keyboardOpen && pcKeyboardOn) nx.pri else nx.card2)
+                        .border(1.dp, if (keyboardOpen && pcKeyboardOn) nx.pri else nx.line, pillShape)
+                        .plainClick {
+                            if (pcKeyboardOn) {
+                                keyboardOpen = !keyboardOpen
+                            } else {
+                                Toast.makeText(ctx, "Keyboard Relay is Off in PC settings", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                         .padding(horizontal = 11.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    val fg = if (keyboardOpen) nx.onp else nx.tx
+                    val fg = if (!pcKeyboardOn) nx.tx2 else if (keyboardOpen) nx.onp else nx.tx
                     StrokeIcon(StrokeKind.Kb, fg, size = 14.dp)
-                    Text("Keys", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = fg)
+                    Text(if (pcKeyboardOn) "Keys" else "Keys · Off", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = fg)
                 }
 
                 Row(
@@ -220,17 +227,27 @@ fun TrackpadScreen(
                 Box(
                     Modifier
                         .clip(pillShape)
-                        .background(if (enabled) nx.pri else nx.card2)
-                        .border(1.dp, if (enabled) nx.pri else nx.line, pillShape)
-                        .plainClick(onToggle)
+                        .background(if (effectivePadOn) nx.pri else nx.card2)
+                        .border(1.dp, if (effectivePadOn) nx.pri else nx.line, pillShape)
+                        .plainClick {
+                            if (pcTrackpadOn) {
+                                onToggle()
+                            } else {
+                                Toast.makeText(ctx, "Wireless Trackpad is Off in PC settings", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        if (enabled) "On" else "Off",
+                        when {
+                            !pcTrackpadOn -> "Off on PC"
+                            enabled -> "On"
+                            else -> "Off"
+                        },
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = if (enabled) nx.onp else nx.tx2,
+                        color = if (effectivePadOn) nx.onp else nx.tx2,
                     )
                 }
             }
@@ -375,8 +392,8 @@ fun TrackpadScreen(
                     .clip(padShape)
                     .background(nx.padBg)
                     .border(1.8.dp, nx.padBorder, padShape)
-                    .pointerInput(enabled) {
-                        if (!enabled) return@pointerInput
+                    .pointerInput(effectivePadOn) {
+                        if (!effectivePadOn) return@pointerInput
                         val slop = viewConfiguration.touchSlop
                         val swipeMin = 60.dp.toPx()
                         val dens = density
@@ -476,7 +493,6 @@ fun TrackpadScreen(
                             } finally {
                                 if (dragging) {
                                     net.up("left")
-                                    net.up("left")
                                 }
                             }
                         }
@@ -495,9 +511,9 @@ fun TrackpadScreen(
                 )
             }
 
-            if (!enabled) {
+            if (!effectivePadOn) {
                 Text(
-                    "Touchpad is Off · tap “Off” above to turn on",
+                    if (!pcTrackpadOn) "Wireless Trackpad is Off in PC settings" else "Touchpad is Off · tap “Off” above to turn on",
                     fontSize = 12.5.sp,
                     color = nx.tx2,
                     textAlign = TextAlign.Center,
@@ -520,12 +536,18 @@ fun TrackpadScreen(
                             .size(44.dp)
                             .shadow(2.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.16f))
                             .clip(CircleShape)
-                            .background(if (keyboardOpen) nx.pri else nx.card)
-                            .border(1.dp, if (keyboardOpen) nx.pri else nx.line, CircleShape)
-                            .plainClick { keyboardOpen = !keyboardOpen },
+                            .background(if (keyboardOpen && pcKeyboardOn) nx.pri else nx.card)
+                            .border(1.dp, if (keyboardOpen && pcKeyboardOn) nx.pri else nx.line, CircleShape)
+                            .plainClick {
+                                if (pcKeyboardOn) {
+                                    keyboardOpen = !keyboardOpen
+                                } else {
+                                    Toast.makeText(ctx, "Keyboard Relay is Off in PC settings", Toast.LENGTH_SHORT).show()
+                                }
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
-                        StrokeIcon(StrokeKind.Kb, if (keyboardOpen) nx.onp else nx.tx, size = 20.dp)
+                        StrokeIcon(StrokeKind.Kb, if (!pcKeyboardOn) nx.tx2 else if (keyboardOpen) nx.onp else nx.tx, size = 20.dp)
                     }
 
                     Box(

@@ -9,6 +9,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.lifecycleScope
+import com.inex.nexuscompanion.ui.NexusApp
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -27,9 +28,16 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             NexusTheme {
-                App(store, net)
+                NexusApp(store, net)
             }
         }
+    }
+
+    override fun onDestroy() {
+        if (!store.shareBgEnabled) {
+            ShareTransport.stopReceiver()
+        }
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -43,6 +51,7 @@ class MainActivity : ComponentActivity() {
             net.configure(store.ip, store.port, store.token, store.udpPort)
             CompanionNotification.update(applicationContext, store)
             lifecycleScope.launch {
+                net.status()
                 if (store.clipboardSync) {
                     ClipboardSyncHelper.syncClipboardNow(applicationContext, store, net)
                 }

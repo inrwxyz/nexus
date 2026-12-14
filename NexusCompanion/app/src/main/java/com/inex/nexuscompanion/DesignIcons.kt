@@ -2,14 +2,11 @@ package com.inex.nexuscompanion
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -20,7 +17,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 enum class BadgeKind {
-    Pad, Term, Tune, Cog, Kb, Lock, Bolt, Spk, Timer, Clip, Speed, Pc, Qr
+    Pad, Share, Term, Tune, Cog, Kb, Lock, Bolt, Spk, Timer, Clip, Speed, Pc, Qr
 }
 
 enum class StrokeKind {
@@ -31,47 +28,29 @@ enum class PowerTileKind {
     Moon, Lock, Restart
 }
 
-private fun gradientPair(kind: BadgeKind): Pair<Color, Color> = when (kind) {
-    BadgeKind.Pad, BadgeKind.Spk -> Color(0xFF5AA2FF) to Color(0xFF1A66F0)
-    BadgeKind.Pc -> Color(0xFF34D399) to Color(0xFF059669)
-    BadgeKind.Kb -> Color(0xFF4ADE80) to Color(0xFF1FA857)
-    BadgeKind.Tune, BadgeKind.Timer, BadgeKind.Speed -> Color(0xFFFFB347) to Color(0xFFF2760A)
-    BadgeKind.Lock, BadgeKind.Bolt -> Color(0xFFFFD04D) to Color(0xFFF5A300)
-    BadgeKind.Clip -> Color(0xFF3CD6C7) to Color(0xFF0E9AA7)
-    BadgeKind.Term, BadgeKind.Qr -> Color(0xFF5B606B) to Color(0xFF262A31)
-    BadgeKind.Cog -> Color(0xFF8B93A3) to Color(0xFF4B5262)
-}
-
 @Composable
 fun GradientBadge(kind: BadgeKind, size: Dp = 36.dp, modifier: Modifier = Modifier) {
-    val (cTop, cBot) = gradientPair(kind)
-    val radius = size * (7f / 24f)
-    Canvas(
-        modifier
-            .size(size)
-            .shadow(2.dp, RoundedCornerShape(radius), clip = false, ambientColor = Color.Black.copy(alpha = 0.22f))
-    ) {
+    val nx = LocalNexusColors.current
+    Canvas(modifier.size(size)) {
         val u = this.size.width / 24f
         val cr = CornerRadius(7f * u, 7f * u)
         drawRoundRect(
-            brush = Brush.verticalGradient(listOf(cTop, cBot)),
+            color = nx.card2,
             cornerRadius = cr,
         )
         drawRoundRect(
-            brush = Brush.verticalGradient(
-                0f to Color.White.copy(alpha = 0.28f),
-                0.55f to Color.Transparent,
-            ),
+            color = nx.line,
             cornerRadius = cr,
+            style = Stroke(width = 0.85f * u),
         )
-        drawBadgeGlyph(kind, u)
+        drawBadgeGlyph(kind, u, nx.tx, nx.card2)
     }
 }
 
-private fun DrawScope.drawBadgeGlyph(kind: BadgeKind, u: Float) {
+private fun DrawScope.drawBadgeGlyph(kind: BadgeKind, u: Float, ink: Color, surfaceBg: Color) {
     val strokeW = 1.7f * u
     val stroke = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
-    val white = Color.White
+    val white = ink
     when (kind) {
         BadgeKind.Pad -> {
             // Classic precision trackpad: left/right bottom click zones + crisp cursor arrow on pad
@@ -87,13 +66,22 @@ private fun DrawScope.drawBadgeGlyph(kind: BadgeKind, u: Float) {
             }
             drawPath(ptr, white)
         }
+        BadgeKind.Share -> {
+            drawRoundRect(white.copy(alpha = 0.2f), Offset(5f * u, 13.5f * u), Size(14f * u, 5f * u), CornerRadius(1.8f * u))
+            drawRoundRect(white, Offset(5f * u, 13.5f * u), Size(14f * u, 5f * u), CornerRadius(1.8f * u), style = stroke)
+            val arrow = Path().apply {
+                moveTo(12f * u, 12f * u); lineTo(12f * u, 5.5f * u)
+                moveTo(8.5f * u, 9f * u); lineTo(12f * u, 5.5f * u); lineTo(15.5f * u, 9f * u)
+            }
+            drawPath(arrow, white, style = stroke)
+        }
         BadgeKind.Term -> {
             val chev = Path().apply {
                 moveTo(7.5f * u, 9.5f * u)
                 lineTo(10.5f * u, 12f * u)
                 lineTo(7.5f * u, 14.5f * u)
             }
-            drawPath(chev, Color(0xFF4ADE80), style = Stroke(width = 1.8f * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(chev, white, style = Stroke(width = 1.8f * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
             drawLine(white, Offset(12.5f * u, 15f * u), Offset(16.5f * u, 15f * u), strokeW, StrokeCap.Round)
         }
         BadgeKind.Tune -> {
@@ -124,18 +112,7 @@ private fun DrawScope.drawBadgeGlyph(kind: BadgeKind, u: Float) {
             }
             drawLine(white, Offset(8f * u, 14f * u), Offset(16f * u, 14f * u), strokeW, StrokeCap.Round)
         }
-        BadgeKind.Lock -> {
-            drawRoundRect(white, Offset(7f * u, 11f * u), Size(10f * u, 7.5f * u), CornerRadius(2f * u))
-            val arch = Path().apply {
-                moveTo(9f * u, 11f * u)
-                lineTo(9f * u, 9f * u)
-                cubicTo(9f * u, 7.3f * u, 10.3f * u, 6f * u, 12f * u, 6f * u)
-                cubicTo(13.7f * u, 6f * u, 15f * u, 7.3f * u, 15f * u, 9f * u)
-                lineTo(15f * u, 11f * u)
-            }
-            drawPath(arch, white, style = stroke)
-            drawCircle(Color(0xFFF5A300), 1.15f * u, Offset(12f * u, 14.8f * u))
-        }
+        BadgeKind.Lock -> drawLockGlyph(u, stroke, white, surfaceBg)
         BadgeKind.Bolt -> {
             val bolt = Path().apply {
                 moveTo(13f * u, 4.5f * u)
@@ -210,12 +187,16 @@ private fun DrawScope.drawBadgeGlyph(kind: BadgeKind, u: Float) {
 }
 
 @Composable
-fun PowerTileGlyph(kind: PowerTileKind, size: Dp = 30.dp) {
+fun PowerTileGlyph(
+    kind: PowerTileKind,
+    tint: Color = LocalNexusColors.current.tx,
+    holeColor: Color = LocalNexusColors.current.card2,
+    size: Dp = 26.dp,
+) {
     Canvas(Modifier.size(size)) {
         val u = this.size.width / 24f
         val strokeW = 1.8f * u
         val stroke = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val white = Color.White
         when (kind) {
             PowerTileKind.Moon -> {
                 val moon = Path().apply {
@@ -227,32 +208,34 @@ fun PowerTileGlyph(kind: PowerTileKind, size: Dp = 30.dp) {
                     cubicTo(14.1f * u, 14.4f * u, 16f * u, 14.5f * u, 17.5f * u, 13.5f * u)
                     close()
                 }
-                drawPath(moon, white)
+                drawPath(moon, tint)
             }
-            PowerTileKind.Lock -> {
-                drawRoundRect(white, Offset(7f * u, 11f * u), Size(10f * u, 7.5f * u), CornerRadius(2f * u))
-                val arch = Path().apply {
-                    moveTo(9f * u, 11f * u)
-                    lineTo(9f * u, 9f * u)
-                    cubicTo(9f * u, 7.3f * u, 10.3f * u, 6f * u, 12f * u, 6f * u)
-                    cubicTo(13.7f * u, 6f * u, 15f * u, 7.3f * u, 15f * u, 9f * u)
-                    lineTo(15f * u, 11f * u)
-                }
-                drawPath(arch, white, style = stroke)
-                drawCircle(Color(0xFFF5A300), 1.15f * u, Offset(12f * u, 14.8f * u))
-            }
+            PowerTileKind.Lock -> drawLockGlyph(u, stroke, tint, holeColor)
             PowerTileKind.Restart -> {
                 drawArc(
-                    white, -125f, 305f, false,
+                    tint, -125f, 305f, false,
                     topLeft = Offset(7f * u, 7f * u), size = Size(10f * u, 10f * u), style = stroke,
                 )
                 val arrow = Path().apply {
                     moveTo(7f * u, 6.5f * u); lineTo(7f * u, 9.5f * u); lineTo(10f * u, 9.5f * u)
                 }
-                drawPath(arrow, white, style = stroke)
+                drawPath(arrow, tint, style = stroke)
             }
         }
     }
+}
+
+private fun DrawScope.drawLockGlyph(u: Float, stroke: Stroke, ink: Color, holeColor: Color) {
+    drawRoundRect(ink, Offset(7f * u, 11f * u), Size(10f * u, 7.5f * u), CornerRadius(2f * u))
+    val arch = Path().apply {
+        moveTo(9f * u, 11f * u)
+        lineTo(9f * u, 9f * u)
+        cubicTo(9f * u, 7.3f * u, 10.3f * u, 6f * u, 12f * u, 6f * u)
+        cubicTo(13.7f * u, 6f * u, 15f * u, 7.3f * u, 15f * u, 9f * u)
+        lineTo(15f * u, 11f * u)
+    }
+    drawPath(arch, ink, style = stroke)
+    drawCircle(holeColor, 1.15f * u, Offset(12f * u, 14.8f * u))
 }
 
 @Composable
@@ -357,15 +340,16 @@ fun StrokeIcon(
 
 @Composable
 fun GoogleMicGlyph(size: Dp = 38.dp) {
+    val ink = LocalNexusColors.current.tx
     Canvas(Modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
         val cx = w / 2f
-        val sw = w * 0.1f
+        val sw = w * 0.095f
         val capW = w * 0.25f
         val capH = h * 0.45f
         drawRoundRect(
-            color = Color(0xFF4285F4),
+            color = ink,
             topLeft = Offset(cx - capW / 2f, h * 0.10f),
             size = Size(capW, capH),
             cornerRadius = CornerRadius(capW / 2f, capW / 2f),
@@ -375,21 +359,22 @@ fun GoogleMicGlyph(size: Dp = 38.dp) {
         val arcSize = Size(arcR * 2f, arcR * 2f)
         val arcLeft = cx - arcR
         drawArc(
-            color = Color(0xFFF9AB00),
-            startAngle = 130f, sweepAngle = 50f, useCenter = false,
-            topLeft = Offset(arcLeft, arcTop), size = arcSize,
-            style = Stroke(width = sw, cap = StrokeCap.Round),
-        )
-        drawArc(
-            color = Color(0xFFEA4335),
-            startAngle = 0f, sweepAngle = 134f, useCenter = false,
+            color = ink,
+            startAngle = 0f, sweepAngle = 180f, useCenter = false,
             topLeft = Offset(arcLeft, arcTop), size = arcSize,
             style = Stroke(width = sw, cap = StrokeCap.Round),
         )
         drawLine(
-            color = Color(0xFF34A853),
+            color = ink,
             start = Offset(cx, arcTop + arcSize.height),
             end = Offset(cx, h * 0.88f),
+            strokeWidth = sw,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = ink,
+            start = Offset(cx - w * 0.14f, h * 0.88f),
+            end = Offset(cx + w * 0.14f, h * 0.88f),
             strokeWidth = sw,
             cap = StrokeCap.Round,
         )

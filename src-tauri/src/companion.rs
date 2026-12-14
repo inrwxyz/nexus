@@ -70,6 +70,10 @@ pub fn set_app_handle(app: AppHandle) {
     *app_handle_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(app);
 }
 
+pub fn get_app_handle() -> Option<AppHandle> {
+    app_handle_slot().lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 pub fn emit_pairing_changed(s: &AuraSettings) {
     if let Some(app) = app_handle_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         let paired = s.companion.auth_token.is_some();
@@ -87,6 +91,25 @@ pub fn emit_pairing_changed(s: &AuraSettings) {
 
 pub fn get_last_phone_ip() -> Option<String> {
     LAST_PHONE_IP.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+pub fn resolve_phone_ip(s: &AuraSettings) -> Option<String> {
+    get_last_phone_ip().or_else(|| s.companion.last_phone_ip.clone())
+}
+
+fn record_phone_ip(ip: &str, state: &Arc<Mutex<AuraSettings>>) {
+    if ip == "127.0.0.1" || ip.starts_with("::1") || ip.is_empty() {
+        return;
+    }
+    *LAST_PHONE_IP.lock().unwrap_or_else(|e| e.into_inner()) = Some(ip.to_string());
+    if let Ok(mut s) = state.lock() {
+        if s.companion.auth_token.is_some()
+            && s.companion.last_phone_ip.as_deref() != Some(ip)
+        {
+            s.companion.last_phone_ip = Some(ip.to_string());
+            save_settings(&mut s);
+        }
+    }
 }
 
 // ───────────────────────── app list cache ─────────────────────────
@@ -244,6 +267,8 @@ pub fn revoke(s: &mut AuraSettings) {
     let _ = crate::trackpad::push_udp_to_phone("{\"type\":\"unauthorized\"}");
     s.companion.auth_token = None;
     s.companion.paired_device = None;
+    s.companion.last_phone_ip = None;
+    *LAST_PHONE_IP.lock().unwrap_or_else(|e| e.into_inner()) = None;
     s.companion.pairing_code = Some(new_key());
     set_cached_wallpaper(None);
     save_settings(s);
@@ -321,9 +346,7 @@ pub fn handle_bytes(
     }
     if let Ok(peer) = stream.peer_addr() {
         let ip = peer.ip().to_string();
-        if ip != "127.0.0.1" && !ip.starts_with("::1") {
-            *LAST_PHONE_IP.lock().unwrap_or_else(|e| e.into_inner()) = Some(ip);
-        }
+        record_phone_ip(&ip, state);
     }
     let route = path.split('?').next().unwrap_or(path);
     let body_str = || String::from_utf8_lossy(body);
@@ -380,10 +403,13 @@ fn status(request: &str, stream: &mut TcpStream, state: &Arc<Mutex<AuraSettings>
             "paired": true,
             "device": s.companion.paired_device,
             "pc_name": pc_name,
-            "voice_relay": s.companion.voice_relay,
-            "touchpad": s.companion.touchpad,
+            "voice_relay": true,
+            "touchpad": s.module_enabled("companion") && s.companion.touchpad,
+            "keyboard_relay": s.module_enabled("companion") && s.companion.keyboard_relay,
             "remote_terminal": s.module_enabled("companion") && s.companion.remote_terminal,
+            "has_wallpaper": get_cached_wallpaper().is_some(),
             "udp_port": UDP_PORT,
+            "share_port": crate::nexus_share::PC_SHARE_PORT,
             "mac": local_mac(),
         });
         drop(s);
@@ -429,8 +455,17 @@ fn pair(request: &str, stream: &mut TcpStream, state: &Arc<Mutex<AuraSettings>>)
     let token = uuid::Uuid::new_v4().to_string();
     let device = req.device.unwrap_or_else(|| "Android Device".to_string());
     let pc_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows PC".to_string());
+    let peer_ip = stream
+        .peer_addr()
+        .ok()
+        .map(|a| a.ip().to_string())
+        .filter(|ip| ip != "127.0.0.1" && !ip.starts_with("::1"));
     s.companion.auth_token = Some(token.clone());
     s.companion.paired_device = Some(device.clone());
+    if let Some(ref ip) = peer_ip {
+        s.companion.last_phone_ip = Some(ip.clone());
+        *LAST_PHONE_IP.lock().unwrap_or_else(|e| e.into_inner()) = Some(ip.clone());
+    }
     s.companion.pairing_code = None; // key is one-time
     save_settings(&mut s);
     emit_pairing_changed(&s);
@@ -440,7 +475,15 @@ fn pair(request: &str, stream: &mut TcpStream, state: &Arc<Mutex<AuraSettings>>)
         stream,
         200,
         "OK",
-        serde_json::json!({ "status": "ok", "token": token, "pc_name": pc_name, "device": device, "udp_port": UDP_PORT, "mac": local_mac() }),
+        serde_json::json!({
+            "status": "ok",
+            "token": token,
+            "pc_name": pc_name,
+            "device": device,
+            "udp_port": UDP_PORT,
+            "share_port": crate::nexus_share::PC_SHARE_PORT,
+            "mac": local_mac()
+        }),
     );
 }
 
@@ -471,16 +514,13 @@ fn command(request: &str, stream: &mut TcpStream, state: &Arc<Mutex<AuraSettings
 
     let (token_ok, allowed) = {
         let s = state.lock().unwrap();
-        (
-            token_matches(&s, &tok),
-            s.module_enabled("companion") && s.companion.voice_relay,
-        )
+        (token_matches(&s, &tok), s.module_enabled("companion"))
     };
     if !token_ok {
         return err(stream, 401, "Unauthorized", "Unauthorized");
     }
     if !allowed {
-        return err(stream, 403, "Forbidden", "Voice relay is disabled in Nexus settings");
+        return err(stream, 403, "Forbidden", "Phone Link is disabled in Nexus settings");
     }
 
     let cmd = req.command.or(req.query).unwrap_or_default().trim().to_string();
@@ -663,9 +703,23 @@ mod tests {
         let (ok, resp) = invoke_companion_http(
             "POST /api/companion/terminal HTTP/1.1\r\nAuthorization: Bearer tok-123\r\nContent-Type: application/json\r\n\r\n",
             br#"{"command":"echo hi"}"#,
-            s,
+            s.clone(),
         );
         assert!(ok);
         assert!(resp.starts_with("HTTP/1.1 403"));
+
+        // Status reflects touchpad, keyboard_relay, and remote_terminal capability states.
+        s.companion.touchpad = false;
+        s.companion.keyboard_relay = false;
+        let (ok, status_resp) = invoke_companion_http(
+            "GET /api/companion/status HTTP/1.1\r\nAuthorization: Bearer tok-123\r\n\r\n",
+            b"",
+            s,
+        );
+        assert!(ok);
+        assert!(status_resp.starts_with("HTTP/1.1 200"));
+        assert!(status_resp.contains(r#""touchpad":false"#));
+        assert!(status_resp.contains(r#""keyboard_relay":false"#));
+        assert!(status_resp.contains(r#""remote_terminal":false"#));
     }
 }

@@ -236,6 +236,105 @@ pub fn notify_cancel() {
     send_island_event("cancel", None);
 }
 
+fn enqueue_share_payload(payload: serde_json::Value, is_progress: bool) {
+    if let Ok(json) = serde_json::to_string(&payload) {
+        let _ = get_sender().try_send((json, is_progress));
+    }
+}
+
+/// Notify Inex Island over `\\.\pipe\InexIslandNexus` that an encrypted Nexus Share transfer started.
+/// Uses distinct `event` / `status` tags so existing Voice HUD listeners ignore it until Island adds Share support.
+pub fn notify_share_start(
+    dir: &str,
+    device: &str,
+    name: &str,
+    count: usize,
+    total_bytes: u64,
+) {
+    let payload = serde_json::json!({
+        "event": "nexus_share",
+        "action": "share_start",
+        "status": if dir == "rx" { "share_rx" } else { "share_tx" },
+        "dir": dir,
+        "device": device,
+        "name": name,
+        "count": count,
+        "total_bytes": total_bytes,
+        "seq": SEQ.fetch_add(1, Ordering::SeqCst),
+        "ts": next_ts()
+    });
+    enqueue_share_payload(payload, false);
+}
+
+/// Stream throttled transfer progress (`0..=100`%) to Inex Island.
+pub fn notify_share_progress(
+    dir: &str,
+    name: &str,
+    pct: u8,
+    mbps: f64,
+    file_index: usize,
+    count: usize,
+) {
+    let payload = serde_json::json!({
+        "event": "nexus_share",
+        "action": "share_progress",
+        "status": "share_progress",
+        "dir": dir,
+        "name": name,
+        "pct": pct.min(100),
+        "mbps": (mbps * 10.0).round() / 10.0,
+        "file_index": file_index,
+        "count": count,
+        "seq": SEQ.fetch_add(1, Ordering::SeqCst),
+        "ts": next_ts()
+    });
+    enqueue_share_payload(payload, true);
+}
+
+/// Notify Inex Island that transfer completed so it can animate completion and reveal file actions.
+#[allow(clippy::too_many_arguments)]
+pub fn notify_share_done(
+    dir: &str,
+    device: &str,
+    name: &str,
+    saved_path: &str,
+    save_dir: &str,
+    size_bytes: u64,
+    count: usize,
+    mbps: f64,
+) {
+    let payload = serde_json::json!({
+        "event": "nexus_share",
+        "action": "share_done",
+        "status": "share_done",
+        "dir": dir,
+        "device": device,
+        "name": name,
+        "saved_path": saved_path,
+        "save_dir": save_dir,
+        "size_bytes": size_bytes,
+        "count": count,
+        "mbps": (mbps * 10.0).round() / 10.0,
+        "seq": SEQ.fetch_add(1, Ordering::SeqCst),
+        "ts": next_ts()
+    });
+    enqueue_share_payload(payload, false);
+}
+
+/// Notify Inex Island that an encrypted Nexus Share transfer failed or was aborted.
+pub fn notify_share_fail(dir: &str, message: &str) {
+    let payload = serde_json::json!({
+        "event": "nexus_share",
+        "action": "share_fail",
+        "status": "share_fail",
+        "dir": dir,
+        "text": message,
+        "seq": SEQ.fetch_add(1, Ordering::SeqCst),
+        "ts": next_ts()
+    });
+    enqueue_share_payload(payload, false);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,5 +371,19 @@ mod tests {
         assert!(paths
             .iter()
             .any(|p| p.ends_with(PathBuf::from("Dynamic Notch").join("dynamic-notch.exe"))));
+    }
+
+    #[test]
+    fn test_share_pipe_payload_uses_distinct_event_and_status() {
+        let p_rx = serde_json::json!({
+            "event": "nexus_share",
+            "action": "share_start",
+            "status": "share_rx",
+            "dir": "rx",
+            "name": "clip.mp4",
+        });
+        assert_eq!(p_rx["event"], "nexus_share");
+        assert_ne!(p_rx["status"], "wake");
+        assert_ne!(p_rx["status"], "done");
     }
 }

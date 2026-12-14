@@ -590,9 +590,34 @@ impl Voice {
     }
 }
 
+fn clean_input_device_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+pub fn default_input_device_name() -> Option<String> {
+    let host = cpal::default_host();
+    let dev = host.default_input_device()?;
+    let raw = dev.name().ok()?;
+    clean_input_device_name(&raw)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clean_input_device_name_trims_and_rejects_empty() {
+        assert_eq!(clean_input_device_name("   "), None);
+        assert_eq!(
+            clean_input_device_name("  Microphone (HyperX SoloCast) "),
+            Some("Microphone (HyperX SoloCast)".to_string())
+        );
+    }
 
     #[test]
     fn stt_key_decodes_cleanly() {

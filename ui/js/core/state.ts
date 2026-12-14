@@ -4,6 +4,7 @@ import type {
   ModuleMeta,
   ModuleState,
   NavModuleKey,
+  NavPageKey,
   ThemeMode,
   TopModuleKey,
   UiPrefs,
@@ -11,7 +12,7 @@ import type {
 
 export const STORAGE_KEY = 'nexus-ui';
 
-/** Canonical 4 top-level sidebar feature modules and their sub-tabs. */
+/** Canonical 4 top-level feature modules persisted in Rust `AuraSettings.modules`. */
 export const MODULES: Record<TopModuleKey, ModuleMeta> = {
   voice: {
     name: 'Voice Command',
@@ -58,6 +59,16 @@ export const MODULES: Record<TopModuleKey, ModuleMeta> = {
 
 export const TOP_MOD_KEYS = Object.keys(MODULES) as TopModuleKey[];
 
+export const FLAT_NAV_PAGES: readonly NavPageKey[] = [
+  'voice',
+  'commands',
+  'search',
+  'companion',
+  'scrcpy',
+  'system',
+  'about',
+];
+
 export const DEFAULT_PREFS: Readonly<UiPrefs> = Object.freeze({
   theme: 'dark',
   lastModule: 'search',
@@ -72,7 +83,11 @@ function loadPrefsRaw(): Partial<UiPrefs> & { lastModule?: string } {
   }
 }
 
-export function migrateTabForModule(lastMod: NavModuleKey, rawLastMod: string | undefined, rawLastTab: string | undefined): string {
+export function migrateTabForModule(
+  lastMod: NavModuleKey,
+  rawLastMod: string | undefined,
+  rawLastTab: string | undefined
+): string {
   const tab = rawLastTab || 'home';
   if (rawLastMod === 'gamepad') return 'home';
   if (lastMod === 'companion' && tab === 'gamepad') return 'pairing';
@@ -80,12 +95,18 @@ export function migrateTabForModule(lastMod: NavModuleKey, rawLastMod: string | 
   return tab;
 }
 
+export function resolveNavPage(key: NavModuleKey | string, tab?: string): NavPageKey {
+  if (key === 'settings') return tab === 'about' ? 'about' : 'system';
+  if (key === 'voice' && tab === 'commands') return 'commands';
+  if ((FLAT_NAV_PAGES as readonly string[]).includes(key)) {
+    return key as NavPageKey;
+  }
+  return 'search';
+}
+
 const rawPrefs = loadPrefsRaw();
 const rawLastMod: string | undefined = rawPrefs.lastModule;
-const migratedLastModule: NavModuleKey =
-  rawLastMod === 'settings' || (rawLastMod && rawLastMod in MODULES)
-    ? (rawLastMod as NavModuleKey)
-    : 'search';
+const migratedLastModule: NavPageKey = resolveNavPage(rawLastMod || 'search', rawPrefs.lastTab);
 const migratedLastTab = migrateTabForModule(migratedLastModule, rawLastMod, rawPrefs.lastTab);
 
 export const prefs: UiPrefs = {
@@ -125,9 +146,12 @@ export const compState: CompanionConfig = {
   auth_token: null,
   pairing_code: null,
   pairing_url: '',
+  share_save_dir: null,
   voice_relay: true,
   touchpad: true,
+  keyboard_relay: true,
   remote_terminal: false,
+  island_animation: true,
   sensitivity: 1.2,
 };
 
@@ -149,7 +173,9 @@ export function resetUiStateToDefaults(): void {
 
   compState.voice_relay = true;
   compState.touchpad = true;
+  compState.keyboard_relay = true;
   compState.remote_terminal = false;
+  compState.island_animation = true;
   compState.sensitivity = 1.2;
 
   prefs.theme = 'dark';

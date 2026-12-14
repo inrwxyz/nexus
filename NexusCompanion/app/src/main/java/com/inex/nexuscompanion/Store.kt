@@ -17,6 +17,14 @@ class Store(ctx: Context) {
         get() = p.getInt("udp_port", 41781)
         set(v) { p.edit().putInt("udp_port", v).apply() }
 
+    var sharePort: Int
+        get() = p.getInt("share_port", 41782)
+        set(v) { p.edit().putInt("share_port", v).apply() }
+
+    var shareBgEnabled: Boolean
+        get() = p.getBoolean("share_bg", false)
+        set(v) { p.edit().putBoolean("share_bg", v).apply() }
+
     var token: String
         get() = p.getString("token", "") ?: ""
         set(v) { p.edit().putString("token", v).apply() }
@@ -54,7 +62,7 @@ class Store(ctx: Context) {
     /** Unpair: wipe every pairing credential. UI preferences (speed, pad on/off) stay. */
     fun clearPairing() {
         p.edit()
-            .remove("ip").remove("port").remove("udp_port")
+            .remove("ip").remove("port").remove("udp_port").remove("share_port")
             .remove("token").remove("mac").remove("pc_name").remove("last_wp_hash")
             .apply()
     }

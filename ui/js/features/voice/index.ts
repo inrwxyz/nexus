@@ -1,4 +1,4 @@
-import { $, setText } from '../../core/dom.js';
+import { $, $$, setText } from '../../core/dom.js';
 import { on } from '../../core/bus.js';
 import { invoke, listen } from '../../core/tauri.js';
 import { showToast } from '../../core/toast.js';
@@ -13,40 +13,77 @@ interface VoiceEventPayload {
 
 let vfClearTimer: ReturnType<typeof setTimeout> | undefined;
 let currentMicMuted = false;
+let currentMicDeviceName: string | null = null;
+
+export function formatMicDeviceName(deviceName: string | null | undefined): string {
+  const cleaned = typeof deviceName === 'string' ? deviceName.trim() : '';
+  return cleaned || 'Default Windows microphone';
+}
+
+export function formatMicMutedLabel(muted: boolean): string {
+  return muted ? 'Muted' : '';
+}
+
+function updateVoiceHudBanner(): void {
+  const animOn = Boolean($<HTMLInputElement>('#toggle-voice-anim')?.checked);
+  const sysIslandEl = $<HTMLInputElement>('#toggle-sys-island');
+  const sysIslandOn = sysIslandEl ? sysIslandEl.checked : true;
+  const islandOn = sysIslandOn && Boolean($<HTMLInputElement>('#toggle-island')?.checked);
+  const pillEl = $('#voice-hud-pill');
+  if (pillEl) {
+    pillEl.classList.toggle('island', animOn && islandOn);
+    pillEl.classList.toggle('muted', currentMicMuted);
+  }
+  const modeLabel = !animOn
+    ? 'HUD Off'
+    : islandOn
+      ? 'Inex Island HUD'
+      : 'Corner Pill';
+  const statusWord = currentMicMuted ? 'Muted' : ($('#vf-status')?.textContent || 'Listening');
+  setText('voice-hud-label', `${modeLabel} · ${statusWord}`);
+}
+
+function syncMicStatusDisplay(): void {
+  const mutedEl = $('#voice-mic-sub');
+  const mutedLabel = formatMicMutedLabel(currentMicMuted);
+  if (mutedEl) {
+    mutedEl.textContent = mutedLabel;
+    mutedEl.hidden = !mutedLabel;
+  }
+  setText('voice-mic-device', formatMicDeviceName(currentMicDeviceName));
+}
 
 function applyMicMuteUI(isMuted: boolean): void {
   currentMicMuted = Boolean(isMuted);
-  $('#cap-mic')?.classList.toggle('muted', currentMicMuted);
-  $('#cap-mic')?.classList.toggle('on', !currentMicMuted);
-  setText('cap-mic-v', currentMicMuted ? 'Muted' : 'Active');
 
-  $('#btn-mute-home')?.classList.toggle('muted', currentMicMuted);
-  setText('btn-mute-home', currentMicMuted ? 'Unmute' : 'Mute');
+  const btnHome = $('#btn-mute-home');
+  if (btnHome) {
+    btnHome.textContent = currentMicMuted ? 'Unmute Mic' : 'Mute Mic';
+    btnHome.classList.toggle('btn-danger', currentMicMuted);
+  }
+
+  $('#vf-dot')?.classList.toggle('muted', currentMicMuted);
 
   const statusEl = $('#vf-status');
   if (statusEl) {
     statusEl.textContent = currentMicMuted ? 'Muted' : 'Listening';
-    statusEl.style.color = currentMicMuted ? 'var(--danger)' : '';
+    statusEl.classList.toggle('muted', currentMicMuted);
   }
 
-  const toggleBtn = $('#btn-toggle-mic-voice');
-  if (toggleBtn) {
-    toggleBtn.textContent = currentMicMuted ? 'Unmute Mic' : 'Mute Mic';
-    toggleBtn.style.color = currentMicMuted ? 'var(--danger)' : '';
-  }
+  syncMicStatusDisplay();
+  updateVoiceHudBanner();
+}
 
-  const badgeEl = $('#voice-mic-badge');
-  if (badgeEl) {
-    badgeEl.innerHTML = currentMicMuted ? '<i></i>Muted' : '<i></i>Calibrated';
-    badgeEl.style.color = currentMicMuted ? 'var(--danger)' : '';
+async function refreshMicDeviceName(): Promise<void> {
+  try {
+    const dev = await invoke<string | null>('get_audio_input_name');
+    if (typeof dev === 'string' && dev.trim()) {
+      currentMicDeviceName = dev.trim();
+      syncMicStatusDisplay();
+    }
+  } catch {
+    /* ignore outside Tauri */
   }
-
-  setText(
-    'voice-mic-sub',
-    currentMicMuted
-      ? 'Microphone is currently muted • Listening paused'
-      : 'Realtek High Definition Audio · Snappy Wake'
-  );
 }
 
 async function toggleMicMute(): Promise<void> {
@@ -59,19 +96,28 @@ async function toggleMicMute(): Promise<void> {
   }
 }
 
+function syncWakeSegment(): void {
+  const sel = $<HTMLSelectElement>('#sel-wakeword');
+  const val = sel?.value || 'hey google';
+  $$<HTMLButtonElement>('#wake-seg-group .sg[data-wake]').forEach(btn => {
+    btn.classList.toggle('on', btn.dataset.wake === val);
+  });
+}
+
 function resetVoiceLog(): void {
   const vfStatus = $('#vf-status');
   const vfLog = $('#vf-log');
   if (vfStatus && !currentMicMuted) {
     vfStatus.textContent = 'Listening';
-    vfStatus.style.color = '';
+    vfStatus.classList.remove('muted');
   }
   if (vfLog) {
     const opt = $<HTMLSelectElement>('#sel-wakeword')?.selectedOptions?.[0];
     const label = opt ? cleanOptionLabel(opt) : 'Hey Google';
     vfLog.textContent = `Say "${label}" to begin...`;
-    vfLog.style.color = 'var(--dim)';
+    vfLog.classList.add('dim');
   }
+  updateVoiceHudBanner();
 }
 
 function resetVoiceLogIfIdle(): void {
@@ -81,19 +127,28 @@ function resetVoiceLogIfIdle(): void {
   }
 }
 
-function syncVoiceCapsules(): void {
+function syncVoiceIslandRow(): void {
   const animOn = Boolean($<HTMLInputElement>('#toggle-voice-anim')?.checked);
-  const islandOn = Boolean($<HTMLInputElement>('#toggle-island')?.checked);
-  const updaterOn = Boolean($<HTMLInputElement>('#toggle-updater')?.checked);
-
+  const sysIslandEl = $<HTMLInputElement>('#toggle-sys-island');
+  const sysIslandOn = sysIslandEl ? sysIslandEl.checked : true;
+  const togglePill = $<HTMLInputElement>('#toggle-voice-pill');
+  const toggleIsland = $<HTMLInputElement>('#toggle-island');
+  const rowPill = $('#row-voice-pill');
   const rowIsland = $('#row-voice-island');
+
+  if (rowPill) rowPill.hidden = !animOn;
   if (rowIsland) rowIsland.hidden = !animOn;
 
-  $('#cap-anim')?.classList.toggle('on', animOn);
-  setText('cap-anim-v', !animOn ? 'Off' : islandOn ? 'Inex Island' : 'On');
-
-  $('#cap-updater')?.classList.toggle('on', updaterOn);
-  setText('cap-updater-v', updaterOn ? 'On' : 'Off');
+  if (toggleIsland && togglePill) {
+    if (!sysIslandOn) {
+      toggleIsland.checked = false;
+      togglePill.checked = true;
+    } else {
+      const islandMode = Boolean(toggleIsland.checked);
+      togglePill.checked = !islandMode;
+    }
+  }
+  updateVoiceHudBanner();
 }
 
 function cycleWakeWord(dir: number): void {
@@ -108,6 +163,8 @@ function cycleWakeWord(dir: number): void {
 export interface IslandToggleDeps {
   isChecked: () => boolean;
   setChecked: (v: boolean) => void;
+  setPillChecked?: (v: boolean) => void;
+  isSystemIslandOn?: () => boolean;
   isAnimOn: () => boolean;
   checkInstalled: () => Promise<boolean>;
   syncCapsules: () => void;
@@ -116,7 +173,17 @@ export interface IslandToggleDeps {
 }
 
 export async function handleIslandToggleChange(deps: IslandToggleDeps): Promise<boolean> {
+  const sysIslandOn = deps.isSystemIslandOn ? deps.isSystemIslandOn() : true;
   if (deps.isChecked()) {
+    if (!sysIslandOn) {
+      deps.setChecked(false);
+      deps.setPillChecked?.(true);
+      deps.syncCapsules();
+      const msg = 'Enable Animation on Island in System settings first';
+      await deps.save(msg);
+      deps.toast(msg);
+      return false;
+    }
     let installed = false;
     try {
       installed = Boolean(await deps.checkInstalled());
@@ -125,6 +192,7 @@ export async function handleIslandToggleChange(deps: IslandToggleDeps): Promise<
     }
     if (!installed) {
       deps.setChecked(false);
+      deps.setPillChecked?.(true);
       deps.syncCapsules();
       const msg = deps.isAnimOn()
         ? 'Inex Island is not installed — using Corner Pill'
@@ -133,63 +201,80 @@ export async function handleIslandToggleChange(deps: IslandToggleDeps): Promise<
       deps.toast(msg);
       return false;
     }
+    deps.setPillChecked?.(false);
     deps.syncCapsules();
     await deps.save('Inex Island connected');
     return true;
   }
+  deps.setPillChecked?.(true);
   deps.syncCapsules();
-  await deps.save('Inex Island display off');
+  await deps.save('Voice Animation Pill enabled');
   return false;
 }
 
 export function initVoiceFeature(): void {
   const selWake = $<HTMLSelectElement>('#sel-wakeword');
   const toggleAnim = $<HTMLInputElement>('#toggle-voice-anim');
+  const togglePill = $<HTMLInputElement>('#toggle-voice-pill');
   const toggleIsland = $<HTMLInputElement>('#toggle-island');
-  const toggleUpdater = $<HTMLInputElement>('#toggle-updater');
+  const toggleSysIsland = $<HTMLInputElement>('#toggle-sys-island');
 
-  $('#wake-prev')?.addEventListener('click', () => cycleWakeWord(-1));
-  $('#wake-next')?.addEventListener('click', () => cycleWakeWord(1));
+  $$<HTMLButtonElement>('#wake-seg-group .sg[data-wake]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!selWake || !btn.dataset.wake || selWake.value === btn.dataset.wake) return;
+      selWake.value = btn.dataset.wake;
+      selWake.dispatchEvent(new Event('change'));
+    });
+  });
+
   document.addEventListener('keydown', e => {
-    if ($('#page-voice-home')?.classList.contains('active')) {
+    if ($('#page-voice')?.classList.contains('on')) {
       if (e.key === 'ArrowLeft') cycleWakeWord(-1);
       if (e.key === 'ArrowRight') cycleWakeWord(1);
     }
   });
 
   selWake?.addEventListener('change', () => {
-    const opt = selWake.selectedOptions[0];
-    if (opt) setText('wake-word', cleanOptionLabel(opt));
+    syncWakeSegment();
     resetVoiceLogIfIdle();
-    syncVoiceCapsules();
     void saveSettings();
   });
 
   toggleAnim?.addEventListener('change', () => {
-    syncVoiceCapsules();
+    syncVoiceIslandRow();
     void saveSettings(`Voice animations ${toggleAnim.checked ? 'on' : 'off'}`);
   });
 
-  toggleIsland?.addEventListener('change', () => {
+  const runIslandSwitch = (wantIsland: boolean): void => {
+    if (!toggleIsland) return;
+    toggleIsland.checked = wantIsland;
     void handleIslandToggleChange({
       isChecked: () => Boolean(toggleIsland.checked),
       setChecked: v => {
         toggleIsland.checked = v;
       },
+      setPillChecked: v => {
+        if (togglePill) togglePill.checked = v;
+      },
+      isSystemIslandOn: () => (toggleSysIsland ? toggleSysIsland.checked : true),
       isAnimOn: () => Boolean(toggleAnim?.checked),
       checkInstalled: async () => Boolean(await invoke<boolean>('check_inex_island_installed')),
-      syncCapsules: syncVoiceCapsules,
+      syncCapsules: syncVoiceIslandRow,
       save: msg => saveSettings(msg),
       toast: showToast,
     });
+  };
+
+  togglePill?.addEventListener('change', () => {
+    runIslandSwitch(!togglePill.checked);
   });
 
-  $('#cap-anim')?.addEventListener('click', () => toggleAnim?.click());
-  $('#cap-updater')?.addEventListener('click', () => toggleUpdater?.click());
-  ['#cap-mic', '#btn-mute-home', '#btn-toggle-mic-voice'].forEach(sel => {
-    $(sel)?.addEventListener('click', () => {
-      void toggleMicMute();
-    });
+  toggleIsland?.addEventListener('change', () => {
+    runIslandSwitch(Boolean(toggleIsland.checked));
+  });
+
+  $('#btn-mute-home')?.addEventListener('click', () => {
+    void toggleMicMute();
   });
 
   $('#vf-clear')?.addEventListener('click', () => {
@@ -201,8 +286,14 @@ export function initVoiceFeature(): void {
   });
 
   on('settings:sync', () => {
-    syncVoiceCapsules();
+    syncWakeSegment();
+    syncVoiceIslandRow();
     resetVoiceLogIfIdle();
+    void refreshMicDeviceName();
+  });
+
+  on('module:changed', ({ module }) => {
+    if (module === 'voice') void refreshMicDeviceName();
   });
 
   void listen<VoiceEventPayload>('voice-event', ev => {
@@ -212,13 +303,14 @@ export function initVoiceFeature(): void {
     const vfLog = $('#vf-log');
     if (vfStatus && payload.status && !currentMicMuted) {
       vfStatus.textContent = payload.status;
-      vfStatus.style.color = '';
+      vfStatus.classList.remove('muted');
     }
     if (vfLog && payload.text) {
       vfLog.textContent = payload.text;
-      vfLog.style.color =
-        payload.type === 'action' || payload.type === 'wake' ? 'var(--accent)' : 'var(--text)';
+      vfLog.classList.toggle('dim', !(payload.type === 'action' || payload.type === 'wake'));
     }
+    updateVoiceHudBanner();
+
     if (vfClearTimer !== undefined) {
       clearTimeout(vfClearTimer);
       vfClearTimer = undefined;
@@ -241,5 +333,8 @@ export function initVoiceFeature(): void {
     })
     .catch(() => {});
 
-  syncVoiceCapsules();
+  void refreshMicDeviceName();
+  syncMicStatusDisplay();
+  syncWakeSegment();
+  syncVoiceIslandRow();
 }

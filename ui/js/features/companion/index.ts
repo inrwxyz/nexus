@@ -4,6 +4,7 @@ import { invoke, listen } from '../../core/tauri.js';
 import { compState, navState } from '../../core/state.js';
 import { showToast } from '../../core/toast.js';
 import { saveSettings } from '../../core/settings-store.js';
+import { initCompanionShare, syncShareUi } from './share.js';
 
 interface PairingInfo {
   paired?: boolean;
@@ -18,14 +19,21 @@ let qrVisible = false;
 let lastQrSvg = '';
 
 function syncCompanionControls(): void {
-  const toggleVoice = $<HTMLInputElement>('#toggle-comp-voice');
   const toggleTrackpad = $<HTMLInputElement>('#toggle-comp-trackpad');
+  const toggleKeyboard = $<HTMLInputElement>('#toggle-comp-keyboard');
   const toggleTerminal = $<HTMLInputElement>('#toggle-comp-terminal');
+  const toggleIsland = $<HTMLInputElement>('#toggle-comp-island');
+  const toggleSysIsland = $<HTMLInputElement>('#toggle-sys-island');
   const sliderSens = $<HTMLInputElement>('#comp-sens-slider');
 
-  if (toggleVoice) toggleVoice.checked = compState.voice_relay !== false;
   if (toggleTrackpad) toggleTrackpad.checked = compState.touchpad !== false;
+  if (toggleKeyboard) toggleKeyboard.checked = compState.keyboard_relay !== false;
   if (toggleTerminal) toggleTerminal.checked = Boolean(compState.remote_terminal);
+
+  const sysIslandOn = toggleSysIsland ? toggleSysIsland.checked : true;
+  if (toggleIsland) toggleIsland.checked = Boolean(compState.island_animation !== false);
+  const sub = $('#comp-island-sub');
+  if (sub) sub.hidden = sysIslandOn;
 
   const sens = Number.isFinite(Number(compState.sensitivity)) ? Number(compState.sensitivity) : 1.2;
   if (sliderSens) sliderSens.value = String(sens);
@@ -98,9 +106,11 @@ function renderPairingCard(info: PairingInfo): void {
       }
       setQrVisibility(false);
       stopPairingPoll();
+      syncShareUi();
     } else {
       rowUnpaired.hidden = false;
       rowPaired.hidden = true;
+      syncShareUi();
       if (wpImg) {
         wpImg.hidden = true;
         wpImg.removeAttribute('src');
@@ -154,8 +164,8 @@ async function generatePairingQr(): Promise<void> {
 }
 
 function updatePairingPolling(): void {
-  const page = $('#page-companion-pairing');
-  const active = navState.curModule === 'companion' && page?.classList.contains('active');
+  const page = $('#page-companion');
+  const active = navState.curModule === 'companion' && page?.classList.contains('on');
 
   if (active) {
     void refreshCompanionPairingUI();
@@ -167,9 +177,10 @@ function updatePairingPolling(): void {
 }
 
 export function initCompanionFeature(): void {
-  const toggleVoice = $<HTMLInputElement>('#toggle-comp-voice');
   const toggleTrackpad = $<HTMLInputElement>('#toggle-comp-trackpad');
+  const toggleKeyboard = $<HTMLInputElement>('#toggle-comp-keyboard');
   const toggleTerminal = $<HTMLInputElement>('#toggle-comp-terminal');
+  const toggleIsland = $<HTMLInputElement>('#toggle-comp-island');
   const sliderSens = $<HTMLInputElement>('#comp-sens-slider');
 
   $('#btn-comp-gen-qr')?.addEventListener('click', () => {
@@ -196,14 +207,38 @@ export function initCompanionFeature(): void {
     }
   });
 
-  toggleVoice?.addEventListener('change', () => {
-    compState.voice_relay = toggleVoice.checked;
-    void saveSettings(`Voice relay ${toggleVoice.checked ? 'on' : 'off'}`);
-  });
-
   toggleTrackpad?.addEventListener('change', () => {
     compState.touchpad = toggleTrackpad.checked;
     void saveSettings(`Trackpad ${toggleTrackpad.checked ? 'on' : 'off'}`);
+  });
+
+  toggleKeyboard?.addEventListener('change', () => {
+    compState.keyboard_relay = toggleKeyboard.checked;
+    void saveSettings(`Keyboard relay ${toggleKeyboard.checked ? 'on' : 'off'}`);
+  });
+
+  toggleIsland?.addEventListener('change', async () => {
+    if (toggleIsland.checked) {
+      let installed = false;
+      try {
+        installed = Boolean(await invoke<boolean>('check_inex_island_installed'));
+      } catch {
+        installed = false;
+      }
+      if (!installed) {
+        toggleIsland.checked = false;
+        compState.island_animation = false;
+        showToast('Inex Island is not installed');
+        void saveSettings();
+        return;
+      }
+      compState.island_animation = true;
+      const sysOn = $<HTMLInputElement>('#toggle-sys-island')?.checked ?? true;
+      void saveSettings(sysOn ? 'Phone Link Island animation on' : 'Phone Link Island saved (System Island off)');
+      return;
+    }
+    compState.island_animation = false;
+    void saveSettings('Phone Link Island animation off');
   });
 
   const termModal = $('#comp-term-modal');
@@ -274,4 +309,5 @@ export function initCompanionFeature(): void {
   on('tab:changed', updatePairingPolling);
 
   syncCompanionControls();
+  initCompanionShare();
 }

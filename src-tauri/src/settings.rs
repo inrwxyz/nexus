@@ -103,16 +103,24 @@ pub struct CompanionConfig {
     pub voice_relay: bool,
     #[serde(default = "default_true")]
     pub touchpad: bool,
+    #[serde(default = "default_true")]
+    pub keyboard_relay: bool,
     #[serde(default = "default_sensitivity")]
     pub sensitivity: f32,
     #[serde(default)]
     pub remote_terminal: bool,
+    #[serde(default = "default_true")]
+    pub island_animation: bool,
     #[serde(default)]
     pub paired_device: Option<String>,
     #[serde(default)]
     pub auth_token: Option<String>,
     #[serde(default)]
     pub pairing_code: Option<String>,
+    #[serde(default)]
+    pub share_save_dir: Option<String>,
+    #[serde(default)]
+    pub last_phone_ip: Option<String>,
 }
 
 impl Default for CompanionConfig {
@@ -120,11 +128,15 @@ impl Default for CompanionConfig {
         Self {
             voice_relay: true,
             touchpad: true,
+            keyboard_relay: true,
             sensitivity: 1.2,
             remote_terminal: false,
+            island_animation: true,
             paired_device: None,
             auth_token: None,
             pairing_code: None,
+            share_save_dir: None,
+            last_phone_ip: None,
         }
     }
 }
@@ -135,6 +147,8 @@ pub struct AuraSettings {
     pub wake_word: String,
     #[serde(default = "default_true")]
     pub voice_animations: bool,
+    #[serde(default = "default_true")]
+    pub island_animations: bool,
     #[serde(default)]
     pub show_on_island: bool,
     pub launch_at_login: bool,
@@ -196,6 +210,9 @@ impl AuraSettings {
         if self.companion.sensitivity <= 0.1 || self.companion.sensitivity > 5.0 {
             self.companion.sensitivity = default_sensitivity();
         }
+        if !self.island_animations {
+            self.show_on_island = false;
+        }
     }
 
     /// Preserves backend-owned companion pairing state when settings are saved from the UI or HTTP API.
@@ -203,6 +220,17 @@ impl AuraSettings {
         self.companion.auth_token = existing.companion.auth_token.clone();
         self.companion.paired_device = existing.companion.paired_device.clone();
         self.companion.pairing_code = existing.companion.pairing_code.clone();
+        self.companion.last_phone_ip = existing.companion.last_phone_ip.clone();
+        if self
+            .companion
+            .share_save_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_none()
+        {
+            self.companion.share_save_dir = existing.companion.share_save_dir.clone();
+        }
     }
 }
 
@@ -211,6 +239,7 @@ impl Default for AuraSettings {
         Self {
             wake_word: "hey google".to_string(),
             voice_animations: true,
+            island_animations: true,
             show_on_island: false,
             launch_at_login: false,
             auto_updater: true,
@@ -480,5 +509,14 @@ mod tests {
         assert!(!parsed.modules.contains_key("ai"));
         assert_eq!(parsed.modules.len(), 4);
         assert!(parsed.module_enabled("companion"));
+        assert!(parsed.island_animations);
+        assert!(parsed.companion.keyboard_relay);
+        assert!(parsed.companion.island_animation);
+
+        // Master island_animations=false must clear voice show_on_island so pill runs cleanly.
+        parsed.island_animations = false;
+        parsed.show_on_island = true;
+        parsed.normalize();
+        assert!(!parsed.show_on_island);
     }
 }

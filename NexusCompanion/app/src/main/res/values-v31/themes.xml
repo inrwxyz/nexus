@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Nexus" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F5F5F7</item>
+        <item name="android:windowSplashScreenBackground">#F5F5F7</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_nexus_logo</item>
+    </style>
+</resources>

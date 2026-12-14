@@ -164,14 +164,19 @@ pub fn start_trackpad_listener(settings_state: Arc<Mutex<AuraSettings>>) {
                 continue;
             }
 
-            let (tp_enabled, sensitivity, token) = {
+            let (master_on, tp_enabled, kb_enabled, sensitivity, token) = {
                 let s = settings_state.lock().unwrap();
                 let master = s.module_enabled("companion");
-                let tp = s.companion.touchpad;
-                (master && tp, s.companion.sensitivity, s.companion.auth_token.clone())
+                (
+                    master,
+                    master && s.companion.touchpad,
+                    master && s.companion.keyboard_relay,
+                    s.companion.sensitivity,
+                    s.companion.auth_token.clone(),
+                )
             };
 
-            if !tp_enabled {
+            if !master_on {
                 continue;
             }
 
@@ -186,9 +191,9 @@ pub fn start_trackpad_listener(settings_state: Arc<Mutex<AuraSettings>>) {
                             continue;
                         }
                     }
-                    handle_json_event(&pkt, sensitivity, &state, &socket, src);
+                    handle_json_event(&pkt, tp_enabled, kb_enabled, sensitivity, &state, &socket, src);
                 }
-            } else if len >= 16 {
+            } else if len >= 16 && tp_enabled {
                 let token_hash = u32::from_le_bytes([buffer[0], buffer[1], buffer[2], buffer[3]]);
                 match &token {
                     Some(expected) if token_hash == crc32fast::hash(expected.as_bytes()) => {
@@ -224,47 +229,49 @@ fn notify_unauthorized(socket: &UdpSocket, dst: std::net::SocketAddr, last: &mut
 
 fn handle_json_event(
     pkt: &JsonPacket,
+    tp_enabled: bool,
+    kb_enabled: bool,
     sensitivity: f32,
     state: &Arc<Mutex<TrackpadState>>,
     socket: &UdpSocket,
     src: std::net::SocketAddr,
 ) {
     match pkt.event_type.as_str() {
-        "move" => {
+        "move" if tp_enabled => {
             {
                 let mut s = state.lock().unwrap();
                 s.inertia_running = false;
             }
             process_subpixel_move(pkt.dx, pkt.dy, sensitivity, state);
         }
-        "down" => send_mouse_down(parse_button_str(pkt.btn.as_deref().unwrap_or("left"))),
-        "up" => send_mouse_up(parse_button_str(pkt.btn.as_deref().unwrap_or("left"))),
-        "click" => {
+        "down" if tp_enabled => send_mouse_down(parse_button_str(pkt.btn.as_deref().unwrap_or("left"))),
+        "up" if tp_enabled => send_mouse_up(parse_button_str(pkt.btn.as_deref().unwrap_or("left"))),
+        "click" if tp_enabled => {
             let btn = parse_button_str(pkt.btn.as_deref().unwrap_or("left"));
             send_mouse_click(btn);
-            if btn == 0 {
+            if btn == 0 && kb_enabled {
                 check_and_notify_input_focus(socket, src);
             }
         }
-        "scroll" => process_scroll(pkt.dx, pkt.dy, state),
-        "scroll_end" => {
+        "scroll" if tp_enabled => process_scroll(pkt.dx, pkt.dy, state),
+        "scroll_end" if tp_enabled => {
             {
                 let mut s = state.lock().unwrap();
                 s.inertia_running = true;
             }
             wake_inertia();
         }
-        "gesture" => {
+        "gesture" if tp_enabled => {
             if let Some(name) = &pkt.name {
                 trigger_gesture_by_name(name);
             }
         }
-        "key" => {
+        "key" if kb_enabled => {
             if let Some(k) = &pkt.key {
                 handle_key(k);
             }
         }
-        "text" => {
+        "text" if kb_enabled => {
             if let Some(t) = &pkt.text {
                 handle_text(t);
             }

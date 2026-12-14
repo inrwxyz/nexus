@@ -3,6 +3,7 @@ package com.inex.nexuscompanion
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -20,6 +21,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -43,6 +45,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -285,6 +288,8 @@ object CompanionNotification {
  * Never prompts or runs unless the user explicitly enables it in Settings.
  */
 object WallpaperSyncHelper {
+    private const val WP_CACHE_NAME = "phone_wallpaper_preview.jpg"
+
     fun hasPermission(ctx: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             return ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_IMAGES) ==
@@ -294,11 +299,43 @@ object WallpaperSyncHelper {
             PackageManager.PERMISSION_GRANTED
     }
 
-    suspend fun syncIfEnabled(ctx: Context, store: Store, net: Net, force: Boolean = false): Boolean {
-        if (!store.isPaired || !store.shareWallpaper) return false
-        val bytes = try {
+    private fun localCacheFile(ctx: Context): File = File(ctx.filesDir, WP_CACHE_NAME)
+
+    fun hasPickedPreview(ctx: Context): Boolean = localCacheFile(ctx).let { it.exists() && it.length() > 0L }
+
+    fun savePickedUri(ctx: Context, uri: Uri): ByteArray? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            var sample = 1
+            while ((maxSide / sample) > 720) sample *= 2
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val rawBmp = ctx.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, opts)
+            } ?: return null
+
+            val maxW = 240
+            val tw = rawBmp.width.coerceAtMost(maxW).coerceAtLeast(1)
+            val th = ((rawBmp.height.toFloat() / rawBmp.width.coerceAtLeast(1)) * tw).toInt().coerceAtLeast(1)
+            val scaled = if (rawBmp.width > maxW) Bitmap.createScaledBitmap(rawBmp, tw, th, true) else rawBmp
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 86, out)
+            if (scaled !== rawBmp) scaled.recycle()
+            rawBmp.recycle()
+            val bytes = out.toByteArray()
+            localCacheFile(ctx).writeBytes(bytes)
+            bytes
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun readSystemWallpaperBytes(ctx: Context): ByteArray? {
+        return try {
             val wm = WallpaperManager.getInstance(ctx)
-            val d = wm.drawable ?: return false
+            val d = wm.peekDrawable() ?: wm.drawable ?: return null
             val src = if (d is BitmapDrawable && d.bitmap != null && !d.bitmap.isRecycled) {
                 d.bitmap
             } else {
@@ -310,25 +347,36 @@ object WallpaperSyncHelper {
                     d.draw(c)
                 }
             }
-            val maxW = 180
+            val maxW = 240
             val tw = src.width.coerceAtMost(maxW).coerceAtLeast(1)
             val th = ((src.height.toFloat() / src.width.coerceAtLeast(1)) * tw).toInt().coerceAtLeast(1)
             val scaled = if (src.width > maxW) Bitmap.createScaledBitmap(src, tw, th, true) else src
             val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            scaled.compress(Bitmap.CompressFormat.JPEG, 86, out)
             if (scaled !== src) scaled.recycle()
             out.toByteArray()
         } catch (_: SecurityException) {
-            return false
+            null
         } catch (_: Exception) {
-            return false
+            null
         }
+    }
+
+    suspend fun syncIfEnabled(ctx: Context, store: Store, net: Net, force: Boolean = false): Boolean {
+        if (!store.isPaired || !store.shareWallpaper) return false
+        val cache = localCacheFile(ctx)
+        val bytes = if (cache.exists() && cache.length() > 0L) {
+            runCatching { cache.readBytes() }.getOrNull()
+        } else {
+            readSystemWallpaperBytes(ctx)
+        } ?: return false
 
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
-        if (!force && digest == store.lastWallpaperHash) return true
+        if (!force && digest == store.lastWallpaperHash && net.pcHasWallpaper) return true
         if (net.pushWallpaperJpeg(bytes)) {
             store.lastWallpaperHash = digest
+            net.markWallpaperUploaded()
             return true
         }
         return false
@@ -445,20 +493,25 @@ class ClipboardTileService : TileService() {
         }
     }
 
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    @Suppress("DEPRECATION")
+    private fun legacyStartActivityAndCollapse(intent: Intent) {
+        startActivityAndCollapse(intent)
+    }
+
     override fun onClick() {
         super.onClick()
         val intent = Intent(this, ClipboardTrampolineActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val pi = android.app.PendingIntent.getActivity(
+            val pi = PendingIntent.getActivity(
                 this,
                 42,
                 intent,
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             startActivityAndCollapse(pi)
         } else {
-            @Suppress("DEPRECATION")
-            startActivityAndCollapse(intent)
+            legacyStartActivityAndCollapse(intent)
         }
     }
 }
@@ -469,9 +522,15 @@ class ClipboardTileService : TileService() {
 class ClipboardTrampolineActivity : Activity() {
     private var synced = false
 
-    private fun disableTransition(kind: Int) {
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun disableTransitionApi34(isClose: Boolean) {
+        val kind = if (isClose) OVERRIDE_TRANSITION_CLOSE else OVERRIDE_TRANSITION_OPEN
+        overrideActivityTransition(kind, 0, 0)
+    }
+
+    private fun disableTransition(isClose: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            overrideActivityTransition(kind, 0, 0)
+            disableTransitionApi34(isClose)
         } else {
             @Suppress("DEPRECATION")
             overridePendingTransition(0, 0)
@@ -480,7 +539,7 @@ class ClipboardTrampolineActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        disableTransition(OVERRIDE_TRANSITION_OPEN)
+        disableTransition(isClose = false)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -499,7 +558,7 @@ class ClipboardTrampolineActivity : Activity() {
             ).show()
             net.clear()
             finish()
-            disableTransition(OVERRIDE_TRANSITION_CLOSE)
+            disableTransition(isClose = true)
         }
     }
 }

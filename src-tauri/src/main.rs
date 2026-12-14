@@ -14,6 +14,7 @@ pub mod input;
 pub mod island_bridge;
 pub mod media_native;
 pub mod modules;
+pub mod nexus_share;
 pub mod pill;
 pub mod remote_terminal;
 pub mod safety;
@@ -173,16 +174,33 @@ fn save_settings(
 ) -> bool {
     settings::unlock_boot();
     let mut normalized = new_settings;
-    let prev_show_on_island = {
+    let (prev_sys_island, prev_show_on_island, prev_comp_island) = {
         let current = state.lock().unwrap();
         normalized.preserve_companion_secrets(&current);
-        current.show_on_island
+        (
+            current.island_animations,
+            current.show_on_island,
+            current.companion.island_animation,
+        )
     };
-    if normalized.show_on_island
-        && !prev_show_on_island
-        && !island_bridge::is_inex_island_installed()
+    let island_installed = if (normalized.island_animations && !prev_sys_island)
+        || (normalized.show_on_island && !prev_show_on_island)
+        || (normalized.companion.island_animation && !prev_comp_island)
+    {
+        island_bridge::is_inex_island_installed()
+    } else {
+        true
+    };
+    if normalized.island_animations && !prev_sys_island && !island_installed {
+        normalized.island_animations = false;
+    }
+    if !normalized.island_animations
+        || (normalized.show_on_island && !prev_show_on_island && !island_installed)
     {
         normalized.show_on_island = false;
+    }
+    if normalized.companion.island_animation && !prev_comp_island && !island_installed {
+        normalized.companion.island_animation = false;
     }
     settings::save_settings(&mut normalized);
 
@@ -191,6 +209,7 @@ fn save_settings(
     engine::wake_voice_engine();
     modules::circle_search::sync_with_settings(&normalized, true);
     modules::scrcpy::sync_with_settings(&normalized);
+    let _ = crate::trackpad::push_udp_to_phone("{\"type\":\"status_sync\"}");
 
     true
 }
@@ -290,6 +309,16 @@ fn get_mic_mute() -> bool {
     MIC_MUTED.load(Ordering::SeqCst)
 }
 
+#[tauri::command]
+fn get_audio_input_name() -> Option<String> {
+    voice::default_input_device_name()
+}
+
+#[tauri::command]
+fn get_app_version(app: tauri::AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
 fn update_tray_mute_label(muted: bool) {
     if let Ok(guard) = TRAY_MUTE_ITEM.lock() {
         if let Some(item) = guard.as_ref() {
@@ -371,6 +400,8 @@ fn main() {
     // Background voice engine is spawned inside setup with AppHandle
     // Start HTTP server on 41780 (for external bridge & compatibility)
     server::start_server(settings_state.clone());
+    // Start Nexus Share encrypted transfer listener on 41782 (Phone -> PC)
+    nexus_share::start_share_server(settings_state.clone());
     // Cache the installed-app list once so phone commands never rescan the disk
     companion::warm_up();
     // Start low-latency UDP Trackpad listener on 41781 (for Phone Link)
@@ -398,6 +429,8 @@ fn main() {
             check_update,
             apply_update,
             get_mic_mute,
+            get_audio_input_name,
+            get_app_version,
             toggle_mic_mute,
             open_browser,
             modules::circle_search::trigger_circle_search,
@@ -426,7 +459,12 @@ fn main() {
             modules::scrcpy::sc_qr_start,
             modules::scrcpy::sc_qr_status,
             modules::scrcpy::sc_qr_cancel,
-            modules::scrcpy::sc_kill_adb
+            modules::scrcpy::sc_kill_adb,
+            nexus_share::nexus_share_get_info,
+            nexus_share::nexus_share_pick_files,
+            nexus_share::nexus_share_choose_save_dir,
+            nexus_share::nexus_share_open_save_dir,
+            nexus_share::nexus_share_send_files
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

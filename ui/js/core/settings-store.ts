@@ -20,13 +20,21 @@ function applyLoadedSettings(data: Partial<AuraSettingsPayload> | null | undefin
 
   const selWake = $<HTMLSelectElement>('#sel-wakeword');
   const tAnim = $<HTMLInputElement>('#toggle-voice-anim');
+  const tPill = $<HTMLInputElement>('#toggle-voice-pill');
+  const tSysIsland = $<HTMLInputElement>('#toggle-sys-island');
   const tIsland = $<HTMLInputElement>('#toggle-island');
   const tStartup = $<HTMLInputElement>('#toggle-startup');
   const tUpdater = $<HTMLInputElement>('#toggle-updater');
 
   if (data.wake_word && selWake) selWake.value = data.wake_word;
   if (typeof data.voice_animations === 'boolean' && tAnim) tAnim.checked = data.voice_animations;
-  if (typeof data.show_on_island === 'boolean' && tIsland) tIsland.checked = data.show_on_island;
+  if (typeof data.island_animations === 'boolean' && tSysIsland) {
+    tSysIsland.checked = data.island_animations;
+  }
+  const sysIslandOn = tSysIsland ? tSysIsland.checked : true;
+  const islandMode = Boolean(data.show_on_island) && sysIslandOn;
+  if (tIsland) tIsland.checked = islandMode;
+  if (tPill) tPill.checked = !islandMode;
   if (typeof data.launch_at_login === 'boolean' && tStartup) tStartup.checked = data.launch_at_login;
   if (typeof data.auto_updater === 'boolean' && tUpdater) tUpdater.checked = data.auto_updater;
 
@@ -76,19 +84,25 @@ export async function loadSettings(): Promise<void> {
 }
 
 export async function saveSettings(toastMsg?: string): Promise<void> {
+  const sysIsland = Boolean($<HTMLInputElement>('#toggle-sys-island')?.checked);
+  const voiceIsland = sysIsland && Boolean($<HTMLInputElement>('#toggle-island')?.checked);
   const payload: AuraSettingsPayload = {
     wake_word: $<HTMLSelectElement>('#sel-wakeword')?.value || 'hey google',
     voice_animations: Boolean($<HTMLInputElement>('#toggle-voice-anim')?.checked),
-    show_on_island: Boolean($<HTMLInputElement>('#toggle-island')?.checked),
+    island_animations: sysIsland,
+    show_on_island: voiceIsland,
     launch_at_login: Boolean($<HTMLInputElement>('#toggle-startup')?.checked),
     auto_updater: Boolean($<HTMLInputElement>('#toggle-updater')?.checked),
     modules: structuredClone(modState),
     circle_search: { ...csState },
     companion: {
-      voice_relay: compState.voice_relay,
+      voice_relay: true,
       touchpad: compState.touchpad,
+      keyboard_relay: compState.keyboard_relay !== false,
       remote_terminal: Boolean(compState.remote_terminal),
+      island_animation: compState.island_animation !== false,
       sensitivity: compState.sensitivity,
+      share_save_dir: compState.share_save_dir || null,
       paired_device: compState.paired_device || null,
       // Backend owns companion pairing secrets; never push stale/null tokens from UI.
       auth_token: null,

@@ -1,5 +1,6 @@
 export type TopModuleKey = 'voice' | 'search' | 'companion' | 'scrcpy';
-export type NavModuleKey = TopModuleKey | 'settings';
+export type NavModuleKey = TopModuleKey | 'commands' | 'system' | 'about' | 'settings';
+export type NavPageKey = TopModuleKey | 'commands' | 'system' | 'about';
 export type ThemeMode = 'dark' | 'light' | 'system';
 
 export interface ModuleState {
@@ -28,15 +29,19 @@ export interface CompanionConfig {
   auth_token: string | null;
   pairing_code: string | null;
   pairing_url?: string;
+  share_save_dir?: string | null;
   voice_relay: boolean;
   touchpad: boolean;
+  keyboard_relay: boolean;
   remote_terminal: boolean;
+  island_animation: boolean;
   sensitivity: number;
 }
 
 export interface AuraSettingsPayload {
   wake_word: string;
   voice_animations: boolean;
+  island_animations: boolean;
   show_on_island: boolean;
   launch_at_login: boolean;
   auto_updater: boolean;

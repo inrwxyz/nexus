@@ -1,20 +1,28 @@
-import type { NavModuleKey, TopModuleKey } from '../../types/models.js';
+import type { NavModuleKey, NavPageKey, TopModuleKey } from '../../types/models.js';
 import { $, $$, setText } from './dom.js';
 import { emit } from './bus.js';
-import { MODULES, TOP_MOD_KEYS, modState, navState, prefs, savePrefs } from './state.js';
+import { MODULES, TOP_MOD_KEYS, modState, navState, prefs, resolveNavPage, savePrefs } from './state.js';
 
 const CHECK_SVG =
-  '<svg class="dd-check" viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+  '<svg class="dd-check" viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
 
 const POWER_SVG =
-  '<svg viewBox="0 0 24 24" width="17" height="17" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>';
+  '<svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>';
 
-const SETTINGS_TABS: ReadonlyArray<readonly [string, string]> = [
-  ['general', 'General'],
-  ['theme', 'Theme'],
-  ['about', 'About'],
-  ['reset', 'Reset'],
-];
+interface PageChromeMeta {
+  title: string;
+  color: string;
+}
+
+const PAGE_CHROME: Readonly<Record<NavPageKey, PageChromeMeta>> = Object.freeze({
+  voice: { title: 'Voice', color: '#2db8a6' },
+  commands: { title: 'Commands', color: '#0a84ff' },
+  search: { title: 'Circle to Search', color: '#8e5cf5' },
+  companion: { title: 'Phone Link', color: '#ff375f' },
+  scrcpy: { title: 'Screen Mirror', color: '#32ade6' },
+  system: { title: 'System', color: '#8e8e93' },
+  about: { title: 'About', color: '#64748b' },
+});
 
 export const cleanOptionLabel = (opt?: HTMLOptionElement | null): string =>
   (opt?.textContent || '').replace(/\s*\(Default\)\s*/i, '').trim();
@@ -22,27 +30,29 @@ export const cleanOptionLabel = (opt?: HTMLOptionElement | null): string =>
 export function buildModuleSysRows(onPersist?: (msg: string) => void): void {
   for (const key of TOP_MOD_KEYS) {
     const host = $(`#sys-${key}`);
-    if (!host) continue;
-    const name = MODULES[key].name;
-    host.innerHTML = `
-      <div class="row mod-power-row">
-        <div class="row-left">
-          <div class="ico">${POWER_SVG}</div>
-          <div class="row-text">
-            <div class="row-label">${name} on / off</div>
-            <div class="row-sub">Turn ${name} on or off</div>
+    if (host) {
+      const name = MODULES[key].name;
+      host.innerHTML = `
+        <div class="rw">
+          <div class="rw-left">
+            <span class="ic ic-soft">${POWER_SVG}</span>
+            <div class="t">${name}</div>
+          </div>
+          <div class="rw-ctrl">
+            <label class="switch">
+              <input type="checkbox" data-mod-enabled="${key}" />
+              <span class="slider"></span>
+            </label>
           </div>
         </div>
-        <div class="row-ctrl">
-          <label class="switch">
-            <input type="checkbox" data-mod-enabled="${key}" />
-            <span class="slider"></span>
-          </label>
-        </div>
-      </div>
-    `;
-    const input = $<HTMLInputElement>('[data-mod-enabled]', host);
-    input?.addEventListener('change', () => setModuleEnabled(key, input.checked, onPersist));
+      `;
+    }
+
+    $$<HTMLInputElement>(`input[data-mod-enabled="${key}"]`).forEach(input => {
+      if (input.dataset.modBound === '1') return;
+      input.dataset.modBound = '1';
+      input.addEventListener('change', () => setModuleEnabled(key, input.checked, onPersist));
+    });
   }
 }
 
@@ -62,16 +72,13 @@ export function setModuleEnabled(
 
 export function applyModules(): void {
   for (const key of TOP_MOD_KEYS) {
-    $(`.mod[data-module="${key}"]`)?.classList.toggle('off', !modState[key].enabled);
-    const input = $<HTMLInputElement>(`[data-mod-enabled="${key}"]`);
-    if (input) input.checked = modState[key].enabled;
+    const off = !modState[key].enabled;
+    $(`.nv[data-module="${key}"]`)?.classList.toggle('is-off', off);
+    $$<HTMLInputElement>(`input[data-mod-enabled="${key}"]`).forEach(input => {
+      input.checked = modState[key].enabled;
+    });
+    $(`#page-${key}`)?.classList.toggle('mod-disabled', off);
   }
-
-  const isMod = (TOP_MOD_KEYS as readonly string[]).includes(navState.curModule);
-  $('#page')?.classList.toggle(
-    'module-off',
-    isMod && !modState[navState.curModule as TopModuleKey].enabled
-  );
 }
 
 export function showTab(id: string): void {
@@ -80,52 +87,45 @@ export function showTab(id: string): void {
   prefs.lastModule = navState.curModule;
   prefs.lastTab = id;
   savePrefs();
-
-  $$<HTMLButtonElement>('#subnav .tab').forEach(btn =>
-    btn.classList.toggle('active', btn.dataset.tab === id)
-  );
-  const targetId = `page-${navState.curModule}-${id}`;
-  $$('.page-section').forEach(sec => sec.classList.toggle('active', sec.id === targetId));
-  const page = $('#page');
-  if (page) page.scrollTop = 0;
-
   emit('tab:changed', { module: navState.curModule, tab: id, prevTab });
 }
 
 export function showModule(key: NavModuleKey, tab?: string): void {
-  const resolvedKey: NavModuleKey = key;
-  const resolvedTab = tab;
-  const isSettings = resolvedKey === 'settings';
-  const mod = isSettings
-    ? { name: 'Settings', tabs: SETTINGS_TABS }
-    : MODULES[resolvedKey as TopModuleKey];
-  if (!mod) return;
+  const pageKey = resolveNavPage(key, tab);
+  const chrome = PAGE_CHROME[pageKey];
+  if (!chrome) return;
 
   const prevModule = navState.curModule;
-  navState.curModule = resolvedKey;
-  $$<HTMLButtonElement>('.mod').forEach(btn =>
-    btn.classList.toggle('active', btn.dataset.module === resolvedKey)
-  );
-  setText('modname', mod.name);
+  navState.curModule = pageKey;
+  navState.curTab = tab || pageKey;
+  prefs.lastModule = pageKey;
+  prefs.lastTab = navState.curTab;
+  savePrefs();
 
-  const subnav = $('#subnav');
-  if (subnav) {
-    subnav.innerHTML = '';
-    for (const [id, label] of mod.tabs) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'tab';
-      btn.dataset.tab = id;
-      btn.textContent = label;
-      btn.addEventListener('click', () => showTab(id));
-      subnav.appendChild(btn);
+  let activeNavIconHtml = '';
+  $$<HTMLButtonElement>('.nv[data-nav]').forEach(btn => {
+    const isMatch = btn.dataset.nav === pageKey;
+    btn.classList.toggle('on', isMatch);
+    if (isMatch) {
+      activeNavIconHtml = $('em', btn)?.innerHTML || '';
     }
-  }
+  });
 
-  const nextTab = mod.tabs.some(([id]) => id === resolvedTab) ? resolvedTab! : mod.tabs[0][0];
-  showTab(nextTab);
+  const tbIco = $('#tb-ico');
+  if (tbIco) {
+    tbIco.style.background = chrome.color;
+    if (activeNavIconHtml) tbIco.innerHTML = activeNavIconHtml;
+  }
+  setText('tb-title', chrome.title);
+
+  const targetId = `page-${pageKey}`;
+  $$('.pg').forEach(sec => sec.classList.toggle('on', sec.id === targetId));
+
+  const page = $('#page');
+  if (page) page.scrollTop = 0;
+
   applyModules();
-  emit('module:changed', { module: resolvedKey, tab: nextTab, prevModule });
+  emit('module:changed', { module: pageKey, tab: navState.curTab, prevModule });
 }
 
 export function closeAllDropdowns(): void {
@@ -187,7 +187,10 @@ export function initDropdowns(): void {
 
     dd.addEventListener('keydown', e => {
       const items = $$<HTMLButtonElement>('.dd-item', dd);
-      const idx = document.activeElement instanceof HTMLButtonElement ? items.indexOf(document.activeElement) : -1;
+      const idx =
+        document.activeElement instanceof HTMLButtonElement
+          ? items.indexOf(document.activeElement)
+          : -1;
       if (e.key === 'Escape') {
         dd.classList.remove('open');
         trigger.focus();
@@ -223,16 +226,14 @@ export function refreshDropdowns(): void {
     $$<HTMLElement>('.dd-item', dd).forEach(item =>
       item.classList.toggle('sel', item.dataset.v === sel.value)
     );
-
-    if (sel.id === 'sel-wakeword') setText('wake-word', label);
   });
 }
 
 export function initSidebarNav(): void {
-  $$<HTMLButtonElement>('.mod[data-module]').forEach(btn => {
+  $$<HTMLButtonElement>('.nv[data-nav]').forEach(btn => {
     btn.addEventListener('click', () => {
-      const mod = btn.dataset.module as NavModuleKey | undefined;
-      if (mod) showModule(mod);
+      const target = btn.dataset.nav as NavModuleKey | undefined;
+      if (target) showModule(target);
     });
   });
 }

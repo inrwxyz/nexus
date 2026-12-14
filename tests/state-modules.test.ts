@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FLAT_NAV_PAGES,
   MODULES,
   TOP_MOD_KEYS,
   migrateTabForModule,
   modState,
   resetUiStateToDefaults,
+  resolveNavPage,
 } from '../ui/js/core/state.js';
 import { firstEnabledModule } from '../ui/js/core/settings-store.js';
 
@@ -50,5 +52,22 @@ describe('nexus 4-module state & phone-link structure', () => {
     expect(migrateTabForModule('companion', 'companion', 'gamepad')).toBe('pairing');
     expect(migrateTabForModule('voice', 'gamepad', 'mapping')).toBe('home');
     expect(migrateTabForModule('voice', 'voice', 'commands')).toBe('commands');
+  });
+
+  it('maps flat sidebar pages and legacy settings tabs to single-level navigation targets', () => {
+    expect(FLAT_NAV_PAGES).toEqual([
+      'voice',
+      'commands',
+      'search',
+      'companion',
+      'scrcpy',
+      'system',
+      'about',
+    ]);
+    expect(resolveNavPage('settings', 'about')).toBe('about');
+    expect(resolveNavPage('settings', 'general')).toBe('system');
+    expect(resolveNavPage('voice', 'commands')).toBe('commands');
+    expect(resolveNavPage('voice', 'home')).toBe('voice');
+    expect(resolveNavPage('unknown-legacy-tab')).toBe('search');
   });
 });

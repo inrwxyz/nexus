@@ -6,6 +6,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -26,6 +28,14 @@ enum class Reply { Done, Failed, Offline, Unauthorized }
 
 enum class PcState { Online, Offline, Unauthorized }
 
+data class PcCapabilities(
+    val online: Boolean = true,
+    val touchpad: Boolean = true,
+    val keyboardRelay: Boolean = true,
+    val remoteTerminal: Boolean = false,
+    val hasWallpaper: Boolean = false,
+)
+
 /**
  * Everything is event-driven: no timers, no polling loops.
  * - HTTP calls happen only when the user does something (open app, send a command, unpair).
@@ -42,9 +52,23 @@ class Net {
     /** Called on the main thread when the PC rejects our token (401 or UDP "unauthorized"). */
     @Volatile var onUnauthorized: (() -> Unit)? = null
     @Volatile var onAutoKeyboard: ((Boolean) -> Unit)? = null
+    @Volatile var onShareWake: (() -> Unit)? = null
+    @Volatile var onStatusSyncRequested: (() -> Unit)? = null
     @Volatile var lastMac: String = ""
     @Volatile var lastPcName: String = "Windows PC"
+    @Volatile var lastSharePort: Int = 41782
+    @Volatile var trackpadEnabled: Boolean = true
+    @Volatile var keyboardEnabled: Boolean = true
     @Volatile var remoteTerminalEnabled: Boolean = false
+    @Volatile var pcHasWallpaper: Boolean = false
+
+    private val _capabilities = MutableStateFlow(PcCapabilities())
+    val capabilities: StateFlow<PcCapabilities> = _capabilities
+
+    fun markWallpaperUploaded() {
+        pcHasWallpaper = true
+        _capabilities.value = _capabilities.value.copy(hasWallpaper = true)
+    }
 
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -79,6 +103,12 @@ class Net {
                         val open = msg.contains("\"open\":true")
                         main.post { onAutoKeyboard?.invoke(open) }
                     }
+                    if (msg.contains("share_wake")) {
+                        main.post { onShareWake?.invoke() }
+                    }
+                    if (msg.contains("status_sync")) {
+                        main.post { onStatusSyncRequested?.invoke() }
+                    }
                 } catch (_: Exception) {
                     break
                 }
@@ -103,7 +133,11 @@ class Net {
 
     fun clear() {
         token = ""
+        trackpadEnabled = true
+        keyboardEnabled = true
         remoteTerminalEnabled = false
+        pcHasWallpaper = false
+        _capabilities.value = PcCapabilities()
         try { socket?.close() } catch (_: Exception) {}
         socket = null
     }
@@ -136,8 +170,8 @@ class Net {
         udp("{\"token\":\"$token\",\"type\":\"text\",\"text\":$escaped}")
     }
 
-fun down(btn: String) = udp("{\"token\":\"$token\",\"type\":\"down\",\"btn\":\"$btn\"}")
-fun up(btn: String) = udp("{\"token\":\"$token\",\"type\":\"up\",\"btn\":\"$btn\"}")
+    fun down(btn: String) = udp("{\"token\":\"$token\",\"type\":\"down\",\"btn\":\"$btn\"}")
+    fun up(btn: String) = udp("{\"token\":\"$token\",\"type\":\"up\",\"btn\":\"$btn\"}")
 
     // ---- HTTP (raw socket, one write: headers + body together) ----
     private class Http(val code: Int, val json: JSONObject?)
@@ -201,6 +235,7 @@ fun up(btn: String) = udp("{\"token\":\"$token\",\"type\":\"up\",\"btn\":\"$btn\
         if (r.code == 200 && j != null && j.optString("status") == "ok" && j.optString("token").isNotEmpty()) {
             val pc = j.optString("pc_name").takeIf { it.isNotEmpty() } ?: "Windows PC"
             lastPcName = pc
+            lastSharePort = j.optInt("share_port", 41782)
             return PairResult(j.optString("token"), null, j.optString("mac"), pc)
         }
         val msg = j?.optString("message").orEmpty()
@@ -210,7 +245,10 @@ fun up(btn: String) = udp("{\"token\":\"$token\",\"type\":\"up\",\"btn\":\"$btn\
     /** Single lightweight ping, used once when the app opens. */
     suspend fun status(): PcState {
         val r = http(ip, port, "GET", "/api/companion/status", null, token, readMs = 4000)
-            ?: return PcState.Offline
+            ?: run {
+                _capabilities.value = _capabilities.value.copy(online = false)
+                return PcState.Offline
+            }
         if (r.code == 401) {
             fireUnauthorized()
             return PcState.Unauthorized
@@ -218,7 +256,19 @@ fun up(btn: String) = udp("{\"token\":\"$token\",\"type\":\"up\",\"btn\":\"$btn\
         r.json?.optString("mac")?.takeIf { it.isNotEmpty() }?.let { lastMac = it }
         r.json?.optString("pc_name")?.takeIf { it.isNotEmpty() }?.let { lastPcName = it }
         r.json?.let { j ->
+            trackpadEnabled = j.optBoolean("touchpad", true)
+            keyboardEnabled = j.optBoolean("keyboard_relay", true)
             remoteTerminalEnabled = j.optBoolean("remote_terminal", false)
+            pcHasWallpaper = j.optBoolean("has_wallpaper", false)
+            _capabilities.value = PcCapabilities(
+                online = true,
+                touchpad = trackpadEnabled,
+                keyboardRelay = keyboardEnabled,
+                remoteTerminal = remoteTerminalEnabled,
+                hasWallpaper = pcHasWallpaper,
+            )
+            val sp = j.optInt("share_port", 41782)
+            if (sp in 1024..65535) lastSharePort = sp
         }
         return PcState.Online
     }
