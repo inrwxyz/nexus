@@ -1,5 +1,6 @@
 //! Command normalization, intent parsing, and Windows/media execution pipeline.
 
+mod chain;
 mod media_cmds;
 mod parser;
 mod window_cmds;
@@ -11,6 +12,7 @@ use crate::vocab::Vocab;
 use crate::voice;
 use crate::window_mgr::is_app_open;
 
+pub use chain::build_command_chain;
 pub use parser::{is_timer_command, media_nav_intent, parse, Parsed};
 
 /// Lazily caches YouTube / Spotify open checks so non-media commands skip OS window & process scans.
@@ -109,11 +111,23 @@ pub fn execute_command(
     aliases: &mut HashMap<String, String>,
     voice_inst: Option<&voice::Voice>,
 ) -> bool {
-    let line = line.trim();
-    if line.is_empty() {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
         return false;
     }
-    execute_single_command(line, vocab, apps, aliases, voice_inst)
+
+    let commands = build_command_chain(trimmed, apps);
+    if commands.is_empty() {
+        return false;
+    }
+
+    let mut any_ok = false;
+    for cmd in commands {
+        if execute_single_command(&cmd, vocab, apps, aliases, voice_inst) {
+            any_ok = true;
+        }
+    }
+    any_ok
 }
 
 #[cfg(test)]

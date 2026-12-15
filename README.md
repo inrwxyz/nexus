@@ -14,11 +14,13 @@ Nexus is a lightweight Windows desktop companion offering ambient voice automati
 ## Features
 
 - **Voice Automation**:
-  - Speech-to-text via Google's **unofficial Chromium Speech Recognition v2** endpoint + offline wake-word detection (`Hey Google`, `Hey Inex`, `Hey PC`, `Alexa`, `Jarvis`).
+  - Speech-to-text via Google's **unofficial Chromium Speech Recognition v2** endpoint + offline wake-word detection (`Hey Nexus` [default], `Jarvis`, `Hey Nova`).
+  - Voice-band speech gate (`300–3400 Hz`) and Core Audio screen-speaker bleed suppression so desk noise and screen audio do not trigger false detections.
+  - Multi-command chaining (`"Hey Nexus, open Claude and Spotify and Antigravity"`, `"open Discord and next"`) with continuous capture while speaking and verb inheritance across targets.
   - Media controls for Spotify and YouTube via Windows SMTC (play, pause, next, previous).
   - System volume, per-app mixer, screen brightness, screenshot capture, window controls, and app launching.
   - Timed power actions (`Shutdown in 10 minutes`, `Restart in 5 minutes`, `Cancel Shutdown`; default 5s grace timer).
-  - **Speech Recognition & Privacy Notice:** Speech-to-text uses Google's **unofficial/experimental Chromium v2 speech endpoint** (with **no official guarantee or SLA**). When the Voice module is enabled, audio after wake-word detection is sent to Google's servers for transcription. If you prefer not to transmit voice audio externally, leave Voice disabled or mute the microphone at any time.
+  - **Speech Recognition & Privacy Notice:** Speech-to-text uses Google's **unofficial/experimental Chromium v2 speech endpoint** (with **no official guarantee or SLA**). When the Voice module is enabled, audio after speech-gate checks is sent for transcription. If you prefer not to transmit voice audio externally, leave Voice disabled or mute the microphone at any time.
 - **Phone Link (Nexus Companion)**:
   - 120Hz UDP trackpad (starts **Off** by default on launch; lock/unlock mode included) and PC-to-phone audio streaming.
   - Background Phone Clipboard Sync (text, links, and screenshots).
@@ -50,10 +52,10 @@ nexus/
 └── ui/                      # Vite 8 + Strict TypeScript desktop settings & overlay UI (ui/js/)
 ```
 
-## Recent Cleanup & Next Release Changes
+## Highlights (v2.0.8)
 
-- **Removed AI & API Keys Module:** Removed `Voice -> AI & Keys` across the entire stack — DPAPI key vault, external LLM chat/providers (`Gemini`, `Groq`, `OpenRouter`, `OpenAI`, `Claude`), local `Ollama` integration, AI dictation, and TTS talkback (`src-tauri/src/ai/`, `ui/js/features/voice/ai.ts`, `voice-ai.css`, plus unused WinRT `Media_Core` / `Media_SpeechSynthesis` features).
-- **Streamlined Voice Command:** Restored the focused 4-tab Voice layout (`Overview`, `Voice`, `Commands`, `System`) with backward-compatible settings deserialization for older `nexus-settings.json` files.
+- **Streamlined Voice Command & Multi-Command Chains:** Replaced legacy wake words with `Hey Nexus` (default), `Jarvis`, and `Hey Nova`; added voice-band filtering + screen-speaker bleed gating, and continuous multi-command execution with verb inheritance.
+- **Removed Nexus Share:** Removed PC <-> Phone file-transfer components cleanly across the desktop and Android companion apps.
 - **Refreshed Nexus Branding & Companion Icons:** Applied the updated monochrome Nexus logo across desktop UI, window/tray/installer icons, and Android `NexusCompanion` Material You UI.
 
 ## Build

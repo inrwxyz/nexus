@@ -18,7 +18,7 @@ use crate::settings;
 use crate::sound;
 use crate::vocab::{load_aliases, load_vocab};
 use crate::voice;
-use crate::wake_word::extract_command;
+use crate::wake_word::extract_command_with_mode;
 use crate::MIC_MUTED;
 
 #[allow(clippy::too_many_arguments)]
@@ -28,40 +28,29 @@ fn dispatch_heard_command(
     apps: &mut [crate::app_launcher::App],
     aliases: &mut std::collections::HashMap<String, String>,
     v: &voice::Voice,
-    pill: &pill::CornerPill,
+    pill: &Arc<pill::CornerPill>,
     use_pill: bool,
     use_island: bool,
     app: &AppHandle,
 ) {
-    let res = execute_command(raw_cmd, vocab, apps, aliases, Some(v));
-    if res {
-        if use_island {
-            island_bridge::notify_done(true);
-        } else if use_pill {
-            pill.show_action(raw_cmd, true);
-        }
-        let _ = app.emit(
-            "voice-event",
-            serde_json::json!({
-                "type": "action",
-                "text": format!("Action: \"{}\" (Success)", raw_cmd),
-                "status": "Completed"
-            }),
-        );
-        return;
-    }
+    let ok = execute_command(raw_cmd, vocab, apps, aliases, Some(v));
 
     if use_island {
-        island_bridge::notify_done(false);
+        island_bridge::notify_done(ok);
     } else if use_pill {
-        pill.show_action(raw_cmd, false);
+        pill.show_action(raw_cmd, ok);
     }
+
     let _ = app.emit(
         "voice-event",
         serde_json::json!({
             "type": "action",
-            "text": format!("Action: \"{}\" (Failed)", raw_cmd),
-            "status": "Unknown"
+            "text": if ok {
+                format!("Action: \"{}\" (Success)", raw_cmd)
+            } else {
+                format!("Action: \"{}\" (Failed)", raw_cmd)
+            },
+            "status": if ok { "Completed" } else { "Unknown" }
         }),
     );
 }
@@ -128,7 +117,14 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
                     let matched_cmd = std::iter::once(raw)
                         .chain(heard.alternatives.iter().map(|s| s.trim()))
                         .filter(|s| !s.is_empty())
-                        .find_map(|cand| extract_command(cand, require_wake_word, &current_wake));
+                        .find_map(|cand| {
+                            extract_command_with_mode(
+                                cand,
+                                require_wake_word,
+                                &current_wake,
+                                heard.speaker_bleed_active,
+                            )
+                        });
 
                     if let Some(cmd) = matched_cmd {
                         // Zero runtime polling: routing follows the user's saved toggle directly.

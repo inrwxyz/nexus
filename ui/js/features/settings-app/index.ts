@@ -63,7 +63,7 @@ function initResetControl(): void {
     const tStartup = $<HTMLInputElement>('#toggle-startup');
     const tUpdater = $<HTMLInputElement>('#toggle-updater');
 
-    if (selWake) selWake.value = 'hey google';
+    if (selWake) selWake.value = 'nexus';
     if (tAnim) tAnim.checked = true;
     if (tSysIsland) tSysIsland.checked = true;
     if (tPill) tPill.checked = true;
@@ -128,7 +128,7 @@ function initUpdaterControl(): void {
         markUpdateAvailable(res.latest_version);
       } else if (res) {
         btn.textContent = "You're up to date";
-        if (sub) sub.textContent = res.error || `v${res.current_version || '2.0.7'} is the latest`;
+        if (sub) sub.textContent = res.error || `v${res.current_version || '2.0.8'} is the latest`;
         resetBanner();
       } else {
         btn.textContent = 'Check for updates';

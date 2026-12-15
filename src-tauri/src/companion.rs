@@ -413,7 +413,6 @@ fn status(request: &str, stream: &mut TcpStream, state: &Arc<Mutex<AuraSettings>
             "remote_terminal": s.module_enabled("companion") && s.companion.remote_terminal,
             "has_wallpaper": get_cached_wallpaper().is_some(),
             "udp_port": UDP_PORT,
-            "share_port": crate::nexus_share::PC_SHARE_PORT,
             "mac": local_mac(),
         });
         drop(s);
@@ -485,7 +484,6 @@ fn pair(request: &str, stream: &mut TcpStream, state: &Arc<Mutex<AuraSettings>>)
             "pc_name": pc_name,
             "device": device,
             "udp_port": UDP_PORT,
-            "share_port": crate::nexus_share::PC_SHARE_PORT,
             "mac": local_mac()
         }),
     );

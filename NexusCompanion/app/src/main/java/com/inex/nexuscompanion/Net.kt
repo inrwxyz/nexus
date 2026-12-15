@@ -52,11 +52,9 @@ class Net {
     /** Called on the main thread when the PC rejects our token (401 or UDP "unauthorized"). */
     @Volatile var onUnauthorized: (() -> Unit)? = null
     @Volatile var onAutoKeyboard: ((Boolean) -> Unit)? = null
-    @Volatile var onShareWake: (() -> Unit)? = null
     @Volatile var onStatusSyncRequested: (() -> Unit)? = null
     @Volatile var lastMac: String = ""
     @Volatile var lastPcName: String = "Windows PC"
-    @Volatile var lastSharePort: Int = 41782
     @Volatile var trackpadEnabled: Boolean = true
     @Volatile var keyboardEnabled: Boolean = true
     @Volatile var remoteTerminalEnabled: Boolean = false
@@ -102,9 +100,6 @@ class Net {
                     if (msg.contains("keyboard_auto")) {
                         val open = msg.contains("\"open\":true")
                         main.post { onAutoKeyboard?.invoke(open) }
-                    }
-                    if (msg.contains("share_wake")) {
-                        main.post { onShareWake?.invoke() }
                     }
                     if (msg.contains("status_sync")) {
                         main.post { onStatusSyncRequested?.invoke() }
@@ -235,7 +230,6 @@ class Net {
         if (r.code == 200 && j != null && j.optString("status") == "ok" && j.optString("token").isNotEmpty()) {
             val pc = j.optString("pc_name").takeIf { it.isNotEmpty() } ?: "Windows PC"
             lastPcName = pc
-            lastSharePort = j.optInt("share_port", 41782)
             return PairResult(j.optString("token"), null, j.optString("mac"), pc)
         }
         val msg = j?.optString("message").orEmpty()
@@ -267,8 +261,6 @@ class Net {
                 remoteTerminal = remoteTerminalEnabled,
                 hasWallpaper = pcHasWallpaper,
             )
-            val sp = j.optInt("share_port", 41782)
-            if (sp in 1024..65535) lastSharePort = sp
         }
         return PcState.Online
     }

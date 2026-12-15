@@ -26,12 +26,25 @@ pub fn is_listening_allowed() -> bool {
 
 pub struct Heard {
     pub text: String,
-
     pub alternatives: Vec<String>,
-
     pub audio_secs: f32,
-
     pub took_secs: f32,
+    pub speaker_bleed_active: bool,
+}
+
+fn is_virtual_loopback_input(name: &str) -> bool {
+    let low = name.to_lowercase();
+    [
+        "stereo mix",
+        "what u hear",
+        "wave out",
+        "loopback",
+        "cable output",
+        "voicemeeter",
+        "sound mapper",
+    ]
+    .iter()
+    .any(|kw| low.contains(kw))
 }
 
 /// Tracks the ambient room noise floor while idle so steady hums never hold silence cutoffs open.
@@ -250,7 +263,22 @@ impl Voice {
     pub fn new() -> Result<Voice, String> {
         let host = cpal::default_host();
 
-        let device = host.default_input_device().ok_or("no microphone found")?;
+        let default_dev = host.default_input_device().ok_or("no microphone found")?;
+        let default_name = default_dev.name().unwrap_or_default();
+        let device = if is_virtual_loopback_input(&default_name) {
+            host.input_devices()
+                .ok()
+                .and_then(|mut devs| {
+                    devs.find(|d| {
+                        d.name()
+                            .map(|n| !is_virtual_loopback_input(&n))
+                            .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(default_dev)
+        } else {
+            default_dev
+        };
 
         let supported = device
             .default_input_config()
@@ -411,17 +439,15 @@ impl Voice {
 
     fn listen_internal(
         &self,
-
-        silence_timeout_ms: u64,
-
+        initial_silence_ms: u64,
+        extended_silence_ms: u64,
         max_secs: f32,
-
         min_audio_secs: f32,
-
         mut on_level: Option<&mut dyn FnMut(f32)>,
     ) -> Result<Option<Heard>, String> {
         let mut speech_started = false;
         let mut noise = NoiseTracker::new(self.threshold);
+        let mut speaker_bleed_active = false;
 
         // live mic loudness (0..1) for the Island listening bars: sent ~20x/s, fast attack, soft release
         let mut last_level_at = Instant::now();
@@ -460,13 +486,23 @@ impl Voice {
                 (sum_sq / check_len as f32).sqrt()
             };
 
-            let trigger_thresh = noise.trigger_threshold();
-            let sustain_thresh = noise.sustain_threshold();
+            let base_trigger = noise.trigger_threshold();
+            let mut eff_trigger = base_trigger;
+            let mut eff_sustain = noise.sustain_threshold();
+
+            // Zero-loop speaker guard: queried on demand only when mic energy actually rises above ambient.
+            if (rms > base_trigger || speech_started) && on_level.is_none() {
+                if let Some(bleed) = crate::audio_native::screen_speaker_bleed() {
+                    speaker_bleed_active = true;
+                    eff_trigger = base_trigger.max((0.025 + bleed * 0.45).clamp(0.015, 0.22));
+                    eff_sustain = eff_sustain.max(eff_trigger * 0.72);
+                }
+            }
 
             if let Some(cb) = on_level.as_mut() {
                 if last_level_at.elapsed() >= Duration::from_millis(50) {
                     last_level_at = Instant::now();
-                    let x = ((rms - trigger_thresh * 0.5) / (trigger_thresh * 10.0))
+                    let x = ((rms - base_trigger * 0.5) / (base_trigger * 10.0))
                         .clamp(0.0, 1.0)
                         .sqrt();
                     smoothed = if x > smoothed { x } else { smoothed * 0.6 + x * 0.4 };
@@ -475,8 +511,10 @@ impl Voice {
             }
 
             if !speech_started {
-                noise.observe_idle(rms);
-                if rms > trigger_thresh {
+                if !speaker_bleed_active {
+                    noise.observe_idle(rms);
+                }
+                if rms > eff_trigger {
                     // Speech started!
 
                     speech_started = true;
@@ -502,19 +540,28 @@ impl Voice {
                     print!("🎙️  [Listening...] \r");
 
                     std::io::Write::flush(&mut std::io::stdout()).ok();
+                } else {
+                    speaker_bleed_active = false;
                 }
             } else {
-                if rms > sustain_thresh {
+                if rms > eff_sustain {
                     last_voice_time = Instant::now();
                 }
 
                 let elapsed_silence = last_voice_time.elapsed();
 
                 let total_secs = start_time.elapsed().as_secs_f32();
+                // Keep short wake words snappy (~360ms cutoff < 1.1s), then expand seamlessly up to
+                // 880ms pause tolerance while speaking long multi-command lists.
+                let active_silence_ms = if total_secs >= 1.1 {
+                    extended_silence_ms
+                } else {
+                    initial_silence_ms
+                };
 
                 // Finish recording if silence exceeded timeout or reached max time
 
-                if elapsed_silence > Duration::from_millis(silence_timeout_ms)
+                if elapsed_silence > Duration::from_millis(active_silence_ms)
                     || total_secs > max_secs
                 {
                     self.recording.store(false, Ordering::Relaxed);
@@ -527,11 +574,15 @@ impl Voice {
 
                     let peak = audio.iter().fold(0.0f32, |m, x| m.max(x.abs()));
 
-                    // Ignore very short clicks/glitches
-
-                    if audio_secs < min_audio_secs || peak < trigger_thresh * 0.50 {
-                        noise.observe_false_trigger(peak * 0.5);
+                    // Drop very short clicks, non-speech noise/hum, and sub-threshold bursts before STT.
+                    let looks_like_speech = crate::speech_filter::is_likely_human_speech(&audio, eff_trigger);
+                    if audio_secs < min_audio_secs
+                        || peak < eff_trigger * 0.55
+                        || !looks_like_speech
+                    {
+                        noise.observe_false_trigger(peak * 0.4);
                         speech_started = false;
+                        speaker_bleed_active = false;
 
                         continue;
                     }
@@ -557,30 +608,31 @@ impl Voice {
                         audio_secs,
 
                         took_secs: t.elapsed().as_secs_f32(),
+
+                        speaker_bleed_active,
                     }));
                 }
             }
         }
     }
 
-    // Wake Word listener: 220ms silence cutoff catches wake words snappily without lagging
-
+    // Wake listener: responsive 360ms cutoff on standalone wake words, expanding smoothly up to
+    // 880ms silence / 18s when the user speaks long multi-command chains in one continuous turn.
     pub fn wait_for_wake_word(&self) -> Result<Option<Heard>, String> {
-        self.listen_internal(220, 2.4, 0.14, None)
+        self.listen_internal(360, 880, 18.0, 0.16, None)
     }
 
-    // Command listener: responsive 450ms pause tolerance so commands execute quickly
-
+    // Command listener: 900ms breath tolerance and up to 18s so multi-app chains never cut short.
     pub fn wait_for_command(&self) -> Result<Option<Heard>, String> {
-        self.listen_internal(450, 8.0, 0.20, None)
+        self.listen_internal(900, 950, 18.0, 0.20, None)
     }
 
-    // Same as wait_for_command, but reports the live mic loudness (0..1) while the user speaks
+    // Same as wait_for_command, but reports the live mic loudness (0..1) while the user speaks.
     pub fn wait_for_command_with_level(
         &self,
         mut on_level: impl FnMut(f32),
     ) -> Result<Option<Heard>, String> {
-        self.listen_internal(450, 8.0, 0.20, Some(&mut on_level))
+        self.listen_internal(900, 950, 18.0, 0.20, Some(&mut on_level))
     }
 
     // Default utterance listener

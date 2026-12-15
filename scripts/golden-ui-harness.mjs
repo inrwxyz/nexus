@@ -65,7 +65,7 @@ function findEdge() {
 function installTauriMock() {
   return () => {
     let settingsState = {
-      wake_word: 'hey google',
+      wake_word: 'nexus',
       voice_animations: true,
       island_animations: true,
       show_on_island: false,
@@ -111,20 +111,13 @@ function installTauriMock() {
             case 'get_audio_input_name':
               return 'Microphone (Studio Audio)';
             case 'get_app_version':
-              return '2.0.7';
+              return '2.0.8';
             case 'toggle_mic_mute':
               return true;
             case 'get_circle_search_status':
               return { enabled: true, on_screen_trigger: false, hotkey: 'Ctrl+Shift+S' };
             case 'get_companion_pairing_info':
               return { paired: false, device: null };
-            case 'nexus_share_get_info':
-              return {
-                save_dir: 'Downloads\\Nexus Share',
-                port: 41782,
-                phone_port: 41783,
-                active: false,
-              };
             case 'generate_companion_qr':
               return {
                 paired: false,
@@ -211,6 +204,12 @@ async function run() {
       const micSubHidden = Boolean(document.getElementById('voice-mic-sub')?.hidden);
       const hasVoiceMicBadge = Boolean(document.getElementById('voice-mic-badge'));
       const hasSecondMuteBtn = Boolean(document.getElementById('btn-toggle-mic-voice'));
+      const hasVoiceReplyToggle = Boolean(document.getElementById('toggle-voice-reply'));
+      const hasVoiceGenderGroup = Boolean(document.getElementById('voice-gender-group'));
+      const hasVoiceTestBtn = Boolean(document.getElementById('btn-voice-test'));
+      const wakeKeys = Array.from(document.querySelectorAll('#wake-seg-group .sg')).map(el =>
+        (el.getAttribute('data-wake') || '').toLowerCase()
+      );
       return {
         groupHeaders,
         dotIndicators,
@@ -220,6 +219,10 @@ async function run() {
         micSubHidden,
         hasVoiceMicBadge,
         hasSecondMuteBtn,
+        hasVoiceReplyToggle,
+        hasVoiceGenderGroup,
+        hasVoiceTestBtn,
+        wakeKeys,
       };
     });
     if (navCheck.groupHeaders !== 0) {
@@ -236,6 +239,12 @@ async function run() {
     }
     if (!navCheck.micSubHidden || navCheck.hasVoiceMicBadge || navCheck.hasSecondMuteBtn) {
       throw new Error(`Unexpected redundant mic status controls: ${JSON.stringify(navCheck)}`);
+    }
+    if (navCheck.hasVoiceReplyToggle || navCheck.hasVoiceGenderGroup || navCheck.hasVoiceTestBtn) {
+      throw new Error(`Removed spoken reply controls still present in Voice page: ${JSON.stringify(navCheck)}`);
+    }
+    if (navCheck.wakeKeys.join(',') !== 'nexus,jarvis,nova') {
+      throw new Error(`Expected wake options [nexus, jarvis, nova], got ${JSON.stringify(navCheck.wakeKeys)}`);
     }
     results.push(comparePng('01_voice.png', await page.screenshot()));
 
@@ -262,21 +271,17 @@ async function run() {
       const hasEnablePhoneLinkRow = Array.from(document.querySelectorAll('#page-companion .t')).some(
         el => el.textContent?.trim() === 'Enable Phone Link'
       );
-      const hasHeyGoogleRelay = Array.from(document.querySelectorAll('#page-companion .t')).some(
-        el => el.textContent?.includes('Hey Google Voice Relay')
-      );
       const hasKeyboardRelay = Boolean(document.getElementById('toggle-comp-keyboard'));
       const hasCompIsland = Boolean(document.getElementById('toggle-comp-island'));
-      const hasShareZone = Boolean(document.getElementById('comp-share-dropzone')) && Boolean(document.getElementById('btn-share-pick'));
+      const hasRemovedShareZone = Boolean(document.getElementById('comp-share-dropzone')) || Boolean(document.getElementById('btn-share-pick'));
       return {
         qrIdleVisible,
         qrActiveHidden,
         hasConnectedText: /\bConnected\b/i.test(pairedText),
         hasEnablePhoneLinkRow,
-        hasHeyGoogleRelay,
         hasKeyboardRelay,
         hasCompIsland,
-        hasShareZone,
+        hasRemovedShareZone,
       };
     });
     if (!companionCheck.qrIdleVisible || !companionCheck.qrActiveHidden) {
@@ -285,14 +290,14 @@ async function run() {
     if (companionCheck.hasConnectedText) {
       throw new Error('Unexpected "Connected" text still present in Phone Link paired row');
     }
-    if (companionCheck.hasEnablePhoneLinkRow || companionCheck.hasHeyGoogleRelay) {
+    if (companionCheck.hasEnablePhoneLinkRow) {
       throw new Error('Removed Phone Link toggle row should not be present');
     }
     if (!companionCheck.hasKeyboardRelay || !companionCheck.hasCompIsland) {
       throw new Error('Expected Keyboard Relay and Animation on Island toggles inside Phone Link');
     }
-    if (!companionCheck.hasShareZone) {
-      throw new Error('Expected Nexus Share card controls inside Phone Link page');
+    if (companionCheck.hasRemovedShareZone) {
+      throw new Error('Removed Nexus Share card should not be present inside Phone Link page');
     }
     results.push(comparePng('04_phone_link.png', await page.screenshot()));
 
@@ -353,7 +358,7 @@ async function run() {
     // 8. Light theme verification
     await page.click('.nv[data-nav="system"]');
     await page.click('.theme-opt[data-theme-opt="light"]');
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(450);
     results.push(comparePng('08_system_light.png', await page.screenshot()));
 
     if (captureMode) {

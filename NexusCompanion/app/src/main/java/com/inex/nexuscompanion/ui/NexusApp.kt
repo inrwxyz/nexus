@@ -50,8 +50,6 @@ import com.inex.nexuscompanion.GradientBadge
 import com.inex.nexuscompanion.LocalNexusColors
 import com.inex.nexuscompanion.Net
 import com.inex.nexuscompanion.PcState
-import com.inex.nexuscompanion.ShareReceiverService
-import com.inex.nexuscompanion.ShareTransport
 import com.inex.nexuscompanion.Store
 import com.inex.nexuscompanion.StrokeIcon
 import com.inex.nexuscompanion.StrokeKind
@@ -62,7 +60,6 @@ import kotlinx.coroutines.launch
 
 private enum class NavTab(val label: String, val badge: BadgeKind) {
     Trackpad("Touchpad", BadgeKind.Pad),
-    Share("Share", BadgeKind.Share),
     Command("Command", BadgeKind.Term),
     Control("Control", BadgeKind.Tune),
     Settings("Settings", BadgeKind.Cog),
@@ -89,14 +86,9 @@ fun NexusApp(store: Store, net: Net) {
     DisposableEffect(net) {
         net.onUnauthorized = {
             store.clearPairing()
-            ShareReceiverService.sync(ctx, store)
-            ShareTransport.stopReceiver()
             paired = false
             padLocked = false
             drawerOpen = false
-        }
-        net.onShareWake = {
-            if (store.isPaired) ShareTransport.ensureReceiverRunning(ctx, store)
         }
         net.onStatusSyncRequested = {
             if (store.isPaired) {
@@ -110,7 +102,6 @@ fun NexusApp(store: Store, net: Net) {
         }
         onDispose {
             net.onUnauthorized = null
-            net.onShareWake = null
             net.onStatusSyncRequested = null
         }
     }
@@ -120,18 +111,14 @@ fun NexusApp(store: Store, net: Net) {
             net.configure(store.ip, store.port, store.token, store.udpPort)
             offline = net.status() == PcState.Offline
             val online = !offline
-            ShareTransport.ensureReceiverRunning(ctx, store)
             if (net.lastMac.isNotEmpty()) { store.mac = net.lastMac; mac = net.lastMac }
             if (net.lastPcName.isNotEmpty()) { store.pcName = net.lastPcName; pcName = net.lastPcName }
-            if (net.lastSharePort in 1024..65535) { store.sharePort = net.lastSharePort }
-            ShareReceiverService.sync(ctx, store, online)
+            CompanionNotification.update(ctx, store, online)
             if (store.shareWallpaper && online) {
                 WallpaperSyncHelper.syncIfEnabled(ctx, store, net)
             }
         } else {
             CompanionNotification.cancel(ctx)
-            ShareReceiverService.sync(ctx, store, false)
-            ShareTransport.stopReceiver()
             net.clear()
             activeTab = NavTab.Trackpad
             drawerOpen = false
@@ -140,7 +127,7 @@ fun NexusApp(store: Store, net: Net) {
 
     LaunchedEffect(paired, offline) {
         if (paired) {
-            ShareReceiverService.sync(ctx, store, !offline)
+            CompanionNotification.update(ctx, store, !offline)
         }
     }
 
@@ -181,10 +168,6 @@ fun NexusApp(store: Store, net: Net) {
                         onOpenDrawer = { drawerOpen = true },
                         onLockedChange = { padLocked = it },
                         onToggle = { padOn = !padOn },
-                    )
-                    NavTab.Share -> ShareScreen(
-                        store = store,
-                        onOpenDrawer = { drawerOpen = true },
                     )
                     NavTab.Command -> CommandScreen(
                         net = net,

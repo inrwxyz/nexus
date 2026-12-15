@@ -17,14 +17,6 @@ class Store(ctx: Context) {
         get() = p.getInt("udp_port", 41781)
         set(v) { p.edit().putInt("udp_port", v).apply() }
 
-    var sharePort: Int
-        get() = p.getInt("share_port", 41782)
-        set(v) { p.edit().putInt("share_port", v).apply() }
-
-    var shareBgEnabled: Boolean
-        get() = p.getBoolean("share_bg", false)
-        set(v) { p.edit().putBoolean("share_bg", v).apply() }
-
     var token: String
         get() = p.getString("token", "") ?: ""
         set(v) { p.edit().putString("token", v).apply() }

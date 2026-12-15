@@ -107,11 +107,10 @@ jobs:
             - **Android Companion App:** `NexusCompanion.apk`
 
             ### Highlights:
-            - **Nexus Share (Encrypted Local Wi-Fi File Transfer)**: End-to-end ECDH P-256 + HKDF-SHA256 + AES-256-GCM transfer between Windows PC and Android phone (`:41782`/`:41783`) with `960 KB` pipelined streaming, SHA-256 verification, and clean progress + Cancel notification
-            - **Monochrome Companion, Wallpaper Sync & Unified Notification**: Pure OLED Black & White Android UI + vector icons, single `Nexus Companion` status notification (`Connected` / `Disconnected`), live PC capability sync, and Android/PC `1 MB` wallpaper preview sync
-            - **Unified Settings & Navigation**: Cleaned `Sync to <PC>` Share screen, uniform Android card sizing, instant live wallpaper refresh on PC `Phone Link`, and automatic wallpaper cleanup on toggle off
-            - **Voice & Inex Island Controls**: System-wide `Animation on Island` master switch, mutually exclusive `Voice Animation Pill` / `Show on Island` options, Phone Link Island animation toggle, and automatic phone command relay
-            - **UI Polish & Native Verification**: Divider polish on `System -> Active Modules`, inline Phone Link status dot, and full Rust/Vitest/Golden/Android test coverage
+            - **Zero False-Trigger Voice Gate (Zero Polling Loops)**: Added voice-band speech filter (`300–3400 Hz` biquad + zero-crossing cadence check) and on-demand Core Audio screen-speaker bleed detection so speakers, fans, mouse clicks, and background chatter do not trigger Voice Command.
+            - **Streamlined Wake Words**: Replaced legacy wake phrases with **Hey Nexus** (default), **Jarvis**, and **Hey Nova**, with explicit-greeting prefix enforcement during speaker bleed and casual chatter.
+            - **Continuous Multi-Command Chains**: Extended capture tolerance while speaking long command lists (`"open Claude and Spotify and Antigravity"`), added verb inheritance (`open` / `close` / `minimize` / `maximize` / `focus`), and enforced word-boundary media/transport matching so non-media verbs never misfire.
+            - **Clean Removal of Nexus Share**: Removed `nexus_share` and `NexusCompanion` Share screens/services across desktop and Android while keeping Phone Link trackpad, keyboard relay, wallpaper sync, clipboard sync, and unified notification intact.
             - *Notice:* Speech-to-text uses Google's unofficial Chromium v2 speech endpoint (see README for details & privacy notice).
           releaseDraft: false
           prerelease: false

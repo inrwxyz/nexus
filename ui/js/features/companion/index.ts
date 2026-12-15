@@ -4,7 +4,6 @@ import { invoke, listen } from '../../core/tauri.js';
 import { compState, navState } from '../../core/state.js';
 import { showToast } from '../../core/toast.js';
 import { saveSettings } from '../../core/settings-store.js';
-import { initCompanionShare, syncShareUi } from './share.js';
 
 interface PairingInfo {
   paired?: boolean;
@@ -106,11 +105,9 @@ function renderPairingCard(info: PairingInfo): void {
       }
       setQrVisibility(false);
       stopPairingPoll();
-      syncShareUi();
     } else {
       rowUnpaired.hidden = false;
       rowPaired.hidden = true;
-      syncShareUi();
       if (wpImg) {
         wpImg.hidden = true;
         wpImg.removeAttribute('src');
@@ -328,5 +325,4 @@ export function initCompanionFeature(): void {
   on('tab:changed', updatePairingPolling);
 
   syncCompanionControls();
-  initCompanionShare();
 }

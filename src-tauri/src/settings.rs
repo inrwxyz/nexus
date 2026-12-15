@@ -118,8 +118,6 @@ pub struct CompanionConfig {
     #[serde(default)]
     pub pairing_code: Option<String>,
     #[serde(default)]
-    pub share_save_dir: Option<String>,
-    #[serde(default)]
     pub last_phone_ip: Option<String>,
 }
 
@@ -135,7 +133,6 @@ impl Default for CompanionConfig {
             paired_device: None,
             auth_token: None,
             pairing_code: None,
-            share_save_dir: None,
             last_phone_ip: None,
         }
     }
@@ -210,6 +207,7 @@ impl AuraSettings {
         if self.companion.sensitivity <= 0.1 || self.companion.sensitivity > 5.0 {
             self.companion.sensitivity = default_sensitivity();
         }
+        self.wake_word = crate::wake_word::canonical_wake_word(&self.wake_word).to_string();
         if !self.island_animations {
             self.show_on_island = false;
         }
@@ -221,23 +219,13 @@ impl AuraSettings {
         self.companion.paired_device = existing.companion.paired_device.clone();
         self.companion.pairing_code = existing.companion.pairing_code.clone();
         self.companion.last_phone_ip = existing.companion.last_phone_ip.clone();
-        if self
-            .companion
-            .share_save_dir
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .is_none()
-        {
-            self.companion.share_save_dir = existing.companion.share_save_dir.clone();
-        }
     }
 }
 
 impl Default for AuraSettings {
     fn default() -> Self {
         Self {
-            wake_word: "hey google".to_string(),
+            wake_word: "nexus".to_string(),
             voice_animations: true,
             island_animations: true,
             show_on_island: false,
@@ -449,7 +437,7 @@ mod tests {
     fn save_settings_preserves_companion_pairing_secrets() {
         let mut existing = AuraSettings::default();
         existing.companion.auth_token = Some("secret-token".to_string());
-        existing.companion.paired_device = Some("Pixel 9".to_string());
+        existing.companion.paired_device = Some("Demo Phone".to_string());
         existing.companion.pairing_code = Some("123456".to_string());
 
         let mut incoming = AuraSettings {
@@ -460,7 +448,7 @@ mod tests {
         incoming.normalize();
 
         assert_eq!(incoming.companion.auth_token.as_deref(), Some("secret-token"));
-        assert_eq!(incoming.companion.paired_device.as_deref(), Some("Pixel 9"));
+        assert_eq!(incoming.companion.paired_device.as_deref(), Some("Demo Phone"));
         assert_eq!(incoming.companion.pairing_code.as_deref(), Some("123456"));
         assert!(!incoming.voice_animations);
     }
@@ -469,7 +457,7 @@ mod tests {
     fn legacy_settings_with_removed_ai_and_gamepad_fields_deserialize_and_normalize() {
         let legacy_json = r#"{
             "setup_completed": true,
-            "wake_word": "hey google",
+            "wake_word": "legacy_unknown",
             "corner_pill": true,
             "show_on_island": false,
             "launch_at_login": false,
@@ -507,6 +495,7 @@ mod tests {
         parsed.normalize();
         assert!(!parsed.modules.contains_key("gamepad"));
         assert!(!parsed.modules.contains_key("ai"));
+        assert_eq!(parsed.wake_word, "nexus");
         assert_eq!(parsed.modules.len(), 4);
         assert!(parsed.module_enabled("companion"));
         assert!(parsed.island_animations);

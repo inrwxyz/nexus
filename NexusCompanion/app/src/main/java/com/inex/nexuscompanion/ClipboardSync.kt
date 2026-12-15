@@ -471,7 +471,6 @@ class ClipboardAccessibilityService : AccessibilityService() {
             scope.launch {
                 val online = net.status() != PcState.Offline
                 CompanionNotification.update(this@ClipboardAccessibilityService, store, online)
-                ShareReceiverService.sync(this@ClipboardAccessibilityService, store, online)
             }
         } else {
             CompanionNotification.cancel(this)

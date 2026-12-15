@@ -6,7 +6,7 @@ use crate::app_launcher::{open_url_in_target_browser, parse_search_intent, App, 
 use crate::input::send_key;
 use crate::media_native;
 use crate::spotify::{is_sp_target, launch_spotify, open_spotify_app, sp_previous, SP_SESSION};
-use crate::wake_word::{norm, strip_phrases, url_encode};
+use crate::wake_word::{find_word_phrase, norm, strip_phrases, url_encode};
 use crate::window_mgr::{close_app_by_name, list_windows};
 use crate::youtube::{
     is_yt_target, open_youtube, open_youtube_app, play_youtube, search_youtube, yt_in_window,
@@ -40,59 +40,117 @@ fn pick_youtube_result(apps: &[App], ordinal: usize, fallback_play: bool) -> boo
     true
 }
 
+fn starts_with_non_media_verb(lnorm: &str) -> bool {
+    matches!(
+        lnorm.split_whitespace().next(),
+        Some(
+            "open"
+                | "launch"
+                | "start"
+                | "run"
+                | "kholo"
+                | "close"
+                | "quit"
+                | "exit"
+                | "minimize"
+                | "minimise"
+                | "maximize"
+                | "maximise"
+                | "focus"
+                | "switch"
+                | "search"
+                | "dhundo"
+                | "khojo"
+        )
+    )
+}
+
+fn has_any_phrase(lnorm: &str, phrases: &[&str]) -> bool {
+    phrases.iter().any(|p| find_word_phrase(lnorm, p).is_some())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TransportIntent {
+    Previous,
+    Next,
+    Pause,
+    Play,
+}
+
+fn match_video_pick_ordinal(lnorm: &str) -> Option<usize> {
+    if starts_with_non_media_verb(lnorm)
+        && !lnorm.contains("youtube")
+        && !lnorm.contains("video")
+        && !lnorm.contains("vedio")
+    {
+        return None;
+    }
+
+    const PICK_GROUPS: &[(usize, &[&str])] = &[
+        (
+            1,
+            &[
+                "first video",
+                "number one video",
+                "first one",
+                "fast one",
+                "play fast",
+                "play first",
+                "play fast one",
+                "play first one",
+                "first",
+                "1st",
+                "number one",
+                "number 1",
+                "1st video",
+                "fast video",
+                "number 1 video",
+            ],
+        ),
+        (
+            2,
+            &[
+                "second video",
+                "number two video",
+                "second one",
+                "play second",
+                "play second one",
+                "second",
+                "2nd",
+                "number two",
+                "number 2",
+                "2nd video",
+                "number 2 video",
+            ],
+        ),
+        (
+            3,
+            &[
+                "third video",
+                "number three video",
+                "third one",
+                "play third",
+                "play third one",
+                "third",
+                "3rd",
+                "number three",
+                "number 3",
+                "3rd video",
+                "number 3 video",
+            ],
+        ),
+    ];
+
+    PICK_GROUPS
+        .iter()
+        .find(|(_, phrases)| has_any_phrase(lnorm, phrases))
+        .map(|(ord, _)| *ord)
+}
+
 /// Select the 1st, 2nd, or 3rd cached YouTube search result.
 pub(crate) fn try_video_pick(lnorm: &str, apps: &[App]) -> Option<bool> {
-    if lnorm.contains("first video")
-        || lnorm.contains("number one video")
-        || lnorm.contains("first one")
-        || lnorm.contains("fast one")
-        || lnorm.contains("play fast")
-        || lnorm.contains("play first")
-        || lnorm == "play fast one"
-        || lnorm == "play first one"
-        || lnorm == "first"
-        || lnorm == "fast"
-        || lnorm == "1st"
-        || lnorm == "number one"
-        || lnorm == "number 1"
-        || lnorm.contains("1st video")
-        || lnorm.contains("fast video")
-        || lnorm.contains("number 1 video")
-    {
-        return Some(pick_youtube_result(apps, 1, true));
-    }
-
-    if lnorm.contains("second video")
-        || lnorm.contains("number two video")
-        || lnorm.contains("second one")
-        || lnorm.contains("play second")
-        || lnorm == "play second one"
-        || lnorm == "second"
-        || lnorm == "2nd"
-        || lnorm == "number two"
-        || lnorm == "number 2"
-        || lnorm.contains("2nd video")
-        || lnorm.contains("number 2 video")
-    {
-        return Some(pick_youtube_result(apps, 2, false));
-    }
-
-    if lnorm.contains("third video")
-        || lnorm.contains("number three video")
-        || lnorm.contains("third one")
-        || lnorm.contains("play third")
-        || lnorm == "play third one"
-        || lnorm == "third"
-        || lnorm == "3rd"
-        || lnorm == "number three"
-        || lnorm == "number 3"
-        || lnorm.contains("3rd video")
-        || lnorm.contains("number 3 video")
-    {
-        return Some(pick_youtube_result(apps, 3, false));
-    }
-
-    None
+    let ord = match_video_pick_ordinal(lnorm)?;
+    Some(pick_youtube_result(apps, ord, ord == 1))
 }
 
 fn resolve_media_target(cmd: &str, media_open: &mut MediaOpenCache) -> Option<&'static str> {
@@ -183,84 +241,107 @@ pub(crate) fn try_fullscreen_and_transport(
         return Some(true);
     }
 
+    dispatch_transport(lnorm, media_open)
+}
+
+fn classify_transport_intent(lnorm: &str) -> Option<TransportIntent> {
+    if starts_with_non_media_verb(lnorm) {
+        return None;
+    }
+
     if media_nav_intent(lnorm) == Some(false)
-        || lnorm.contains("previous")
-        || lnorm.contains("prev track")
-        || lnorm.contains("pichla")
-        || lnorm.contains("prevuse")
-        || lnorm.contains("play previous")
-        || lnorm.contains("prev video")
-        || lnorm.contains("prev song")
+        || has_any_phrase(
+            lnorm,
+            &[
+                "previous",
+                "prev track",
+                "pichla",
+                "prevuse",
+                "play previous",
+                "prev video",
+                "prev song",
+                "last song",
+                "last track",
+            ],
+        )
     {
-        let target = resolve_media_target(lnorm, media_open);
-        println!("⏮️ Media: Previous on {:?}", target.unwrap_or("active session"));
-        if is_yt_target(target) {
-            yt_skip(false);
-        } else if is_sp_target(target) {
-            sp_previous();
-        } else {
-            media_native::control_media(media_native::MediaAction::Previous, target);
-        }
-        return Some(true);
+        return Some(TransportIntent::Previous);
     }
 
-    let is_next = media_nav_intent(lnorm) == Some(true)
-        || lnorm.contains("next song")
-        || lnorm.contains("next track")
-        || lnorm == "next"
-        || lnorm == "play next"
-        || lnorm == "next video"
-        || lnorm.contains("skip")
-        || lnorm.contains("change the song")
-        || lnorm.contains("change song")
-        || lnorm.contains("agla gana")
-        || lnorm.contains("agla video");
-
-    if is_next {
-        let target = resolve_media_target(lnorm, media_open);
-        println!("⏭️ Media: Next on {:?}", target.unwrap_or("active session"));
-        if is_yt_target(target) {
-            yt_skip(true);
-        } else {
-            media_native::control_media(media_native::MediaAction::Next, target);
-        }
-        return Some(true);
-    }
-
-    let is_pause = lnorm.contains("pause")
-        || lnorm.contains("stop music")
-        || lnorm == "stop"
-        || lnorm.contains("band karo")
-        || lnorm.contains("ruk jao")
-        || lnorm.contains("puse");
-
-    if is_pause {
-        let target = resolve_media_target(lnorm, media_open);
-        println!("⏸️ Media: Pausing {:?}", target.unwrap_or("active session"));
-        if is_yt_target(target) {
-            yt_pause_resume(true);
-        } else {
-            media_native::control_media(media_native::MediaAction::Pause, target);
-        }
-        return Some(true);
-    }
-
-    if lnorm.contains("resume")
-        || lnorm.contains("unpause")
-        || lnorm == "play"
-        || lnorm == "continue"
+    if media_nav_intent(lnorm) == Some(true)
+        || has_any_phrase(
+            lnorm,
+            &[
+                "next song",
+                "next track",
+                "next",
+                "play next",
+                "next video",
+                "skip",
+                "change the song",
+                "change song",
+                "agla gana",
+                "agla video",
+            ],
+        )
     {
-        let target = resolve_media_target(lnorm, media_open);
-        println!("▶️ Media: Resuming {:?}", target.unwrap_or("active session"));
-        if is_yt_target(target) {
-            yt_pause_resume(false);
-        } else {
-            media_native::control_media(media_native::MediaAction::Play, target);
-        }
-        return Some(true);
+        return Some(TransportIntent::Next);
+    }
+
+    if has_any_phrase(
+        lnorm,
+        &["pause", "stop music", "stop", "band karo", "ruk jao", "puse"],
+    ) {
+        return Some(TransportIntent::Pause);
+    }
+
+    if has_any_phrase(lnorm, &["resume", "unpause"]) || lnorm == "play" || lnorm == "continue" {
+        return Some(TransportIntent::Play);
     }
 
     None
+}
+
+fn dispatch_transport(lnorm: &str, media_open: &mut MediaOpenCache) -> Option<bool> {
+    let intent = classify_transport_intent(lnorm)?;
+    let target = resolve_media_target(lnorm, media_open);
+    match intent {
+        TransportIntent::Previous => {
+            println!("⏮️ Media: Previous on {:?}", target.unwrap_or("active session"));
+            if is_yt_target(target) {
+                yt_skip(false);
+            } else if is_sp_target(target) {
+                sp_previous();
+            } else {
+                media_native::control_media(media_native::MediaAction::Previous, target);
+            }
+        }
+        TransportIntent::Next => {
+            println!("⏭️ Media: Next on {:?}", target.unwrap_or("active session"));
+            if is_yt_target(target) {
+                yt_skip(true);
+            } else {
+                media_native::control_media(media_native::MediaAction::Next, target);
+            }
+        }
+        TransportIntent::Pause => {
+            println!("⏸️ Media: Pausing {:?}", target.unwrap_or("active session"));
+            if is_yt_target(target) {
+                yt_pause_resume(true);
+            } else {
+                media_native::control_media(media_native::MediaAction::Pause, target);
+            }
+        }
+        TransportIntent::Play => {
+            println!("▶️ Media: Resuming {:?}", target.unwrap_or("active session"));
+            if is_yt_target(target) {
+                yt_pause_resume(false);
+            } else {
+                media_native::control_media(media_native::MediaAction::Play, target);
+            }
+        }
+    }
+    Some(true)
 }
 
 /// Handle web/YouTube/Spotify search, compound open+play, play song requests, and quick YouTube/Spotify launch/close.
@@ -401,4 +482,26 @@ pub(crate) fn try_search_and_play(
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_media_verbs_never_hijack_transport_or_video_pick() {
+        assert_eq!(classify_transport_intent("open previous app"), None);
+        assert_eq!(classify_transport_intent("search previous match"), None);
+        assert_eq!(classify_transport_intent("open preview"), None);
+        assert_eq!(classify_transport_intent("open skippy"), None);
+        assert_eq!(classify_transport_intent("previous track"), Some(TransportIntent::Previous));
+        assert_eq!(classify_transport_intent("previous"), Some(TransportIntent::Previous));
+        assert_eq!(classify_transport_intent("next song"), Some(TransportIntent::Next));
+        assert_eq!(classify_transport_intent("pause"), Some(TransportIntent::Pause));
+
+        assert_eq!(match_video_pick_ordinal("open fast food"), None);
+        assert_eq!(match_video_pick_ordinal("search second monitor"), None);
+        assert_eq!(match_video_pick_ordinal("play first video"), Some(1));
+        assert_eq!(match_video_pick_ordinal("second one"), Some(2));
+    }
 }

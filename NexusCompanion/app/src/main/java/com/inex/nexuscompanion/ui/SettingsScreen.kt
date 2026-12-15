@@ -59,7 +59,6 @@ import com.inex.nexuscompanion.LocalNexusColors
 import com.inex.nexuscompanion.Net
 import com.inex.nexuscompanion.NexusColors
 import com.inex.nexuscompanion.PcState
-import com.inex.nexuscompanion.ShareReceiverService
 import com.inex.nexuscompanion.Store
 import com.inex.nexuscompanion.WallpaperSyncHelper
 import kotlinx.coroutines.launch
@@ -122,7 +121,7 @@ fun SettingsScreen(
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         wpPermOk = WallpaperSyncHelper.hasPermission(ctx)
-        ShareReceiverService.sync(ctx, store, caps.online)
+        CompanionNotification.update(ctx, store, caps.online)
         if (shareWp) {
             scope.launch { WallpaperSyncHelper.syncIfEnabled(ctx, store, net, force = true) }
         }
@@ -135,7 +134,7 @@ fun SettingsScreen(
                 wpPermOk = WallpaperSyncHelper.hasPermission(ctx)
                 scope.launch {
                     val isOnline = net.status() != PcState.Offline
-                    ShareReceiverService.sync(ctx, store, isOnline)
+                    CompanionNotification.update(ctx, store, isOnline)
                     if (isOnline && shareWp) {
                         WallpaperSyncHelper.syncIfEnabled(ctx, store, net)
                     }
@@ -167,7 +166,7 @@ fun SettingsScreen(
             }
             if (missing.isNotEmpty()) permLauncher.launch(missing.toTypedArray())
             bgEnabled = ClipboardAccessibilityService.isEnabled(ctx)
-            ShareReceiverService.sync(ctx, store, caps.online)
+            CompanionNotification.update(ctx, store, caps.online)
             scope.launch { ClipboardSyncHelper.syncClipboardNow(ctx, store, net, force = true) }
         }
     }
@@ -252,7 +251,7 @@ fun SettingsScreen(
                                 scope.launch {
                                     net.unpair()
                                     store.clearPairing()
-                                    ShareReceiverService.sync(ctx, store, false)
+                                    CompanionNotification.cancel(ctx)
                                     onUnpaired()
                                 }
                             }

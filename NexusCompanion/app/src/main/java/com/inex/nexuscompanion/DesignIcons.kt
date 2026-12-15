@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 enum class BadgeKind {
-    Pad, Share, Term, Tune, Cog, Kb, Lock, Bolt, Spk, Timer, Clip, Speed, Pc, Qr
+    Pad, Term, Tune, Cog, Kb, Lock, Bolt, Spk, Timer, Clip, Speed, Pc, Qr
 }
 
 enum class StrokeKind {
@@ -65,15 +65,6 @@ private fun DrawScope.drawBadgeGlyph(kind: BadgeKind, u: Float, ink: Color, surf
                 close()
             }
             drawPath(ptr, white)
-        }
-        BadgeKind.Share -> {
-            drawRoundRect(white.copy(alpha = 0.2f), Offset(5f * u, 13.5f * u), Size(14f * u, 5f * u), CornerRadius(1.8f * u))
-            drawRoundRect(white, Offset(5f * u, 13.5f * u), Size(14f * u, 5f * u), CornerRadius(1.8f * u), style = stroke)
-            val arrow = Path().apply {
-                moveTo(12f * u, 12f * u); lineTo(12f * u, 5.5f * u)
-                moveTo(8.5f * u, 9f * u); lineTo(12f * u, 5.5f * u); lineTo(15.5f * u, 9f * u)
-            }
-            drawPath(arrow, white, style = stroke)
         }
         BadgeKind.Term -> {
             val chev = Path().apply {

@@ -58,7 +58,6 @@ fun PairScreen(store: Store, net: Net, onDone: () -> Unit) {
                 store.ip = ip
                 store.port = port
                 store.udpPort = udp
-                store.sharePort = net.lastSharePort
                 store.token = t
                 store.mac = r.mac
                 store.pcName = r.pcName

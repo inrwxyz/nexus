@@ -186,46 +186,6 @@
   box-shadow: 0 0 8px rgba(48, 209, 88, 0.5);
 }
 
-/* Nexus Share section inside Phone Link */
-.comp-share-dropzone.is-drag {
-  background: var(--accent-soft);
-}
-
-.comp-share-progress-row[hidden] {
-  display: none;
-}
-
-.comp-share-xfer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.comp-share-xfer-meta {
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--dim);
-  white-space: nowrap;
-}
-
-.comp-share-bar {
-  margin-top: 6px;
-  height: 4px;
-  border-radius: 99px;
-  background: var(--field);
-  overflow: hidden;
-}
-
-.comp-share-bar i {
-  display: block;
-  width: 0%;
-  height: 100%;
-  border-radius: 99px;
-  background: var(--ac);
-  transition: width 0.14s ease-out;
-}
-
 /* Remote Terminal security consent modal */
 .comp-modal-backdrop {
   position: fixed;

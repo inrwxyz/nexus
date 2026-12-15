@@ -29,7 +29,6 @@ export interface CompanionConfig {
   auth_token: string | null;
   pairing_code: string | null;
   pairing_url?: string;
-  share_save_dir?: string | null;
   voice_relay: boolean;
   touchpad: boolean;
   keyboard_relay: boolean;

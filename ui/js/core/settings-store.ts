@@ -26,7 +26,10 @@ function applyLoadedSettings(data: Partial<AuraSettingsPayload> | null | undefin
   const tStartup = $<HTMLInputElement>('#toggle-startup');
   const tUpdater = $<HTMLInputElement>('#toggle-updater');
 
-  if (data.wake_word && selWake) selWake.value = data.wake_word;
+  if (data.wake_word && selWake) {
+    const valid = Array.from(selWake.options).some(o => o.value === data.wake_word);
+    selWake.value = valid ? data.wake_word : 'nexus';
+  }
   if (typeof data.voice_animations === 'boolean' && tAnim) tAnim.checked = data.voice_animations;
   if (typeof data.island_animations === 'boolean' && tSysIsland) {
     tSysIsland.checked = data.island_animations;
@@ -87,7 +90,7 @@ export async function saveSettings(toastMsg?: string): Promise<void> {
   const sysIsland = Boolean($<HTMLInputElement>('#toggle-sys-island')?.checked);
   const voiceIsland = sysIsland && Boolean($<HTMLInputElement>('#toggle-island')?.checked);
   const payload: AuraSettingsPayload = {
-    wake_word: $<HTMLSelectElement>('#sel-wakeword')?.value || 'hey google',
+    wake_word: $<HTMLSelectElement>('#sel-wakeword')?.value || 'nexus',
     voice_animations: Boolean($<HTMLInputElement>('#toggle-voice-anim')?.checked),
     island_animations: sysIsland,
     show_on_island: voiceIsland,
@@ -102,7 +105,6 @@ export async function saveSettings(toastMsg?: string): Promise<void> {
       remote_terminal: Boolean(compState.remote_terminal),
       island_animation: compState.island_animation !== false,
       sensitivity: compState.sensitivity,
-      share_save_dir: compState.share_save_dir || null,
       paired_device: compState.paired_device || null,
       // Backend owns companion pairing secrets; never push stale/null tokens from UI.
       auth_token: null,

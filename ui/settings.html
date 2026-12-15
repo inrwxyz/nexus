@@ -82,7 +82,7 @@
               <div class="log-left">
                 <span class="vf-dot" id="vf-dot"></span>
                 <span class="vf-status" id="vf-status">Listening</span>
-                <span class="vf-log dim" id="vf-log">Say "Hey Google" to begin...</span>
+                <span class="vf-log dim" id="vf-log">Say "Hey Nexus" to begin...</span>
               </div>
               <div class="vf-actions">
                 <button id="btn-mute-home" class="btn" type="button">Mute Mic</button>
@@ -111,16 +111,14 @@
               <div class="t">Primary wake word</div>
               <div class="rw-ctrl">
                 <div class="seg" id="wake-seg-group" role="group" aria-label="Wake word">
-                  <button type="button" class="sg on" data-wake="hey google">Hey Google</button>
+                  <button type="button" class="sg on" data-wake="nexus">Hey Nexus</button>
                   <button type="button" class="sg" data-wake="jarvis">Jarvis</button>
-                  <button type="button" class="sg" data-wake="pc">Hey PC</button>
-                  <button type="button" class="sg" data-wake="alexa">Alexa</button>
+                  <button type="button" class="sg" data-wake="nova">Hey Nova</button>
                 </div>
                 <select id="sel-wakeword" class="sr-only" tabindex="-1" aria-hidden="true">
-                  <option value="hey google">Hey Google  (Default)</option>
+                  <option value="nexus">Hey Nexus  (Default)</option>
                   <option value="jarvis">Jarvis</option>
-                  <option value="pc">Hey PC</option>
-                  <option value="alexa">Alexa</option>
+                  <option value="nova">Hey Nova</option>
                 </select>
               </div>
             </div>
@@ -165,7 +163,7 @@
             </div>
             <div>
               <div class="pv-launch-title">How Voice Parsing Works</div>
-              <div class="pv-launch-sub">Say your Wake Word (e.g. "Hey Google") followed by a natural English or Banglish command. Nexus matches keywords, app aliases, timers, and Win32 system controls locally.</div>
+              <div class="pv-launch-sub">Say your Wake Word (e.g. "Hey Nexus") followed by one or multiple chained English or Banglish commands separated by "and" or commas. Nexus runs local Win32 controls cleanly.</div>
             </div>
           </div>
         </div>
@@ -464,41 +462,6 @@
               </div>
             </div>
           </div>
-
-          <div class="lb">
-            <span>Nexus Share</span>
-            <span class="badge" id="share-enc-badge"><i></i>Encrypted · :41782</span>
-          </div>
-          <div class="gp">
-            <div class="rw comp-share-dropzone" id="comp-share-dropzone">
-              <div class="t">
-                <span>Send Files to Phone</span>
-                <small id="comp-share-sub">Drop files here or click Send Files · Encrypted local transfer</small>
-              </div>
-              <div class="rw-ctrl">
-                <button id="btn-share-pick" class="btn btn-primary" type="button">Send Files</button>
-              </div>
-            </div>
-            <div class="rw comp-share-progress-row" id="row-share-transfer" hidden>
-              <div class="t">
-                <div class="comp-share-xfer-head">
-                  <span id="share-xfer-title">Transferring…</span>
-                  <small id="share-xfer-meta" class="comp-share-xfer-meta"></small>
-                </div>
-                <div class="comp-share-bar"><i id="share-xfer-fill"></i></div>
-              </div>
-            </div>
-            <div class="rw" id="row-share-save-dir">
-              <div class="t">
-                <span>Auto-Save Folder</span>
-                <small id="share-save-path">Downloads\Nexus Share</small>
-              </div>
-              <div class="rw-ctrl">
-                <button id="btn-share-open-dir" class="btn" type="button">Open</button>
-                <button id="btn-share-change-dir" class="btn" type="button">Change</button>
-              </div>
-            </div>
-          </div>
         </div>
       </section>
 
@@ -724,7 +687,7 @@
             <div class="ab-name">Nexus</div>
             <div class="ab-tag">Ambient voice automation, Circle to Search, Phone Link &amp; Screen Mirror</div>
             <div class="ab-chips">
-              <span class="badge" id="about-ver-badge"><i></i>v2.0.7</span>
+              <span class="badge" id="about-ver-badge"><i></i>v2.0.8</span>
               <span class="ab-chip">Rust + Tauri v2</span>
               <span class="ab-chip">Kotlin Companion</span>
               <span class="ab-chip">GPL-3.0</span>

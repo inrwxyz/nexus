@@ -98,7 +98,7 @@ async function toggleMicMute(): Promise<void> {
 
 function syncWakeSegment(): void {
   const sel = $<HTMLSelectElement>('#sel-wakeword');
-  const val = sel?.value || 'hey google';
+  const val = sel?.value || 'nexus';
   $$<HTMLButtonElement>('#wake-seg-group .sg[data-wake]').forEach(btn => {
     btn.classList.toggle('on', btn.dataset.wake === val);
   });
@@ -113,7 +113,7 @@ function resetVoiceLog(): void {
   }
   if (vfLog) {
     const opt = $<HTMLSelectElement>('#sel-wakeword')?.selectedOptions?.[0];
-    const label = opt ? cleanOptionLabel(opt) : 'Hey Google';
+    const label = opt ? cleanOptionLabel(opt) : 'Hey Nexus';
     vfLog.textContent = `Say "${label}" to begin...`;
     vfLog.classList.add('dim');
   }

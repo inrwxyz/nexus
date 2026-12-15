@@ -91,7 +91,7 @@ pub fn play_wake_chime() {
 
 static SCREENSHOT_SOUND_WAV: &[u8] = include_bytes!("../assets/screenshot.wav");
 
-/// Plays the Google Pixel camera shutter sound asynchronously without blocking.
+/// Plays the camera shutter sound asynchronously without blocking.
 /// Zero runtime allocation / disk overhead (embedded directly in .rdata).
 pub fn play_screenshot_sound() {
     unsafe {

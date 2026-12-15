@@ -33,13 +33,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onDestroy() {
-        if (!store.isPaired) {
-            ShareTransport.stopReceiver()
-        }
-        super.onDestroy()
-    }
-
     override fun onResume() {
         super.onResume()
         val online = net.capabilities.value.online
@@ -53,7 +46,6 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 val st = net.status()
                 val isOnline = st != PcState.Offline
-                ShareReceiverService.sync(applicationContext, store, isOnline)
                 if (isOnline && store.clipboardSync) {
                     ClipboardSyncHelper.syncClipboardNow(applicationContext, store, net)
                 }

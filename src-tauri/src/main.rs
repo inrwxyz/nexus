@@ -14,7 +14,6 @@ pub mod input;
 pub mod island_bridge;
 pub mod media_native;
 pub mod modules;
-pub mod nexus_share;
 pub mod pill;
 pub mod remote_terminal;
 pub mod safety;
@@ -22,6 +21,7 @@ pub mod screenshot;
 pub mod server;
 pub mod settings;
 pub mod sound;
+pub mod speech_filter;
 pub mod spotify;
 pub mod trackpad;
 pub mod vocab;
@@ -400,8 +400,6 @@ fn main() {
     // Background voice engine is spawned inside setup with AppHandle
     // Start HTTP server on 41780 (for external bridge & compatibility)
     server::start_server(settings_state.clone());
-    // Start Nexus Share encrypted transfer listener on 41782 (Phone -> PC)
-    nexus_share::start_share_server(settings_state.clone());
     // Cache the installed-app list once so phone commands never rescan the disk
     companion::warm_up();
     // Start low-latency UDP Trackpad listener on 41781 (for Phone Link)
@@ -459,12 +457,7 @@ fn main() {
             modules::scrcpy::sc_qr_start,
             modules::scrcpy::sc_qr_status,
             modules::scrcpy::sc_qr_cancel,
-            modules::scrcpy::sc_kill_adb,
-            nexus_share::nexus_share_get_info,
-            nexus_share::nexus_share_pick_files,
-            nexus_share::nexus_share_choose_save_dir,
-            nexus_share::nexus_share_open_save_dir,
-            nexus_share::nexus_share_send_files
+            modules::scrcpy::sc_kill_adb
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -600,20 +593,18 @@ mod tests {
 
     #[test]
     fn wake_words_extract_cleanly_for_all_options() {
+        assert_eq!(extract_command("Hey Nexus open chrome", true, "nexus").as_deref(), Some("open chrome"));
+        assert_eq!(extract_command("nexus", true, "nexus").as_deref(), Some(""));
+        assert_eq!(extract_command("ok nexas pause", true, "nexus").as_deref(), Some("pause"));
+
         assert_eq!(extract_command("Hey Jarvis open chrome", true, "jarvis").as_deref(), Some("open chrome"));
         assert_eq!(extract_command("Jarvish", true, "jarvis").as_deref(), Some(""));
-        assert_eq!(extract_command("ok travis lock pc", true, "jarvis").as_deref(), Some("lock pc"));
+        assert_eq!(extract_command("hey service lock pc", true, "jarvis").as_deref(), Some("lock pc"));
 
-        assert_eq!(extract_command("Hey P.C.", true, "pc").as_deref(), Some(""));
-        assert_eq!(extract_command("pc open spotify", true, "pc").as_deref(), Some("open spotify"));
-        assert_eq!(extract_command("okay computer scroll down", true, "pc").as_deref(), Some("scroll down"));
-        assert_eq!(extract_command("open topic now", true, "pc"), None);
-
-        assert_eq!(extract_command("Alexa volume up", true, "alexa").as_deref(), Some("volume up"));
-        assert_eq!(extract_command("hey alaxa", true, "alexa").as_deref(), Some(""));
-        assert_eq!(extract_command("ok elixa pause", true, "alexa").as_deref(), Some("pause"));
-
-        assert_eq!(extract_command("Hey Google pause", true, "hey google").as_deref(), Some("pause"));
+        assert_eq!(extract_command("Hey Nova volume up", true, "nova").as_deref(), Some("volume up"));
+        assert_eq!(extract_command("ok nova pause", true, "nova").as_deref(), Some("pause"));
+        assert_eq!(extract_command("nova", true, "nova").as_deref(), Some(""));
+        assert_eq!(extract_command("tell me about chrome", true, "nova"), None);
     }
 
     #[test]

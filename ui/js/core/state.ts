@@ -146,7 +146,6 @@ export const compState: CompanionConfig = {
   auth_token: null,
   pairing_code: null,
   pairing_url: '',
-  share_save_dir: null,
   voice_relay: true,
   touchpad: true,
   keyboard_relay: true,
