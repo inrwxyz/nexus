@@ -79,6 +79,10 @@ pub fn execute_single_command(
         return ok;
     }
 
+    if let Some(ok) = crate::browser::try_handle_browser_command(&lnorm) {
+        return ok;
+    }
+
     if let Some(ok) = window_cmds::try_scroll_minimize_close(&lnorm) {
         return ok;
     }

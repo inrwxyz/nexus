@@ -4,6 +4,7 @@ pub mod app_launcher;
 pub mod audio_native;
 pub mod audio_switch;
 pub mod brightness;
+pub mod browser;
 pub mod clipboard_sync;
 pub mod native_cmds;
 pub mod companion;
@@ -609,10 +610,22 @@ mod tests {
 
     #[test]
     fn search_routing_uses_browser_by_default_and_handles_explicit_browser() {
-        // Neither YT nor Spotify running -> Google browser search
+        // Unqualified "search ..." always uses browser/Google even when Spotify or YouTube are open
         assert_eq!(
             parse_search_intent_with_state("search weather in dhaka", false, false, false),
             Some(("google".to_string(), "weather in dhaka".to_string()))
+        );
+        assert_eq!(
+            parse_search_intent_with_state("search lofi beats", true, false, false),
+            Some(("google".to_string(), "lofi beats".to_string()))
+        );
+        assert_eq!(
+            parse_search_intent_with_state("search lofi beats", false, true, false),
+            Some(("google".to_string(), "lofi beats".to_string()))
+        );
+        assert_eq!(
+            parse_search_intent_with_state("search lofi beats", true, true, true),
+            Some(("google".to_string(), "lofi beats".to_string()))
         );
         // Active / "this browser" request
         assert_eq!(
@@ -623,18 +636,17 @@ mod tests {
             parse_search_intent_with_state("ei browser e iphone price search koro", true, false, false),
             Some(("active_browser".to_string(), "iphone price".to_string()))
         );
-        // Named browser request
+        // Explicit Spotify / YouTube / named browser search
         assert_eq!(
             parse_search_intent_with_state("search github on brave", false, true, false),
             Some(("brave".to_string(), "github".to_string()))
         );
-        // Existing YT / Spotify behavior preserved when open
         assert_eq!(
-            parse_search_intent_with_state("search lofi beats", true, false, false),
+            parse_search_intent_with_state("search lofi beats on youtube", false, true, false),
             Some(("youtube".to_string(), "lofi beats".to_string()))
         );
         assert_eq!(
-            parse_search_intent_with_state("search lofi beats", false, true, false),
+            parse_search_intent_with_state("search lofi beats on spotify", false, true, false),
             Some(("spotify".to_string(), "lofi beats".to_string()))
         );
     }

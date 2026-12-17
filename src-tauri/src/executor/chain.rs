@@ -98,8 +98,8 @@ fn split_punctuation_clauses(raw: &str) -> Vec<&str> {
         let is_list_comma = b == b','
             && !(idx > 0
                 && idx + 1 < bytes.len()
-                && bytes[idx - 1].is_ascii_digit()
-                && bytes[idx + 1].is_ascii_digit());
+                && bytes[idx - 1].is_ascii_alphanumeric()
+                && bytes[idx + 1].is_ascii_alphanumeric());
         if is_semi || is_list_comma {
             let slice = raw[start..idx].trim();
             if !slice.is_empty() {
@@ -176,19 +176,56 @@ fn split_raw_clauses(raw: &str, apps: &[App]) -> Vec<String> {
         flush_clause(&mut cur, &mut raw_clauses);
     }
 
-    // Merge consecutive `"open youtube"` + `"play ..."` (or `"open spotify"` + `"play ..."`) so the
-    // dedicated launch+play path opens a single player window/tab instead of two.
+    // Merge consecutive `"open youtube"` / `"open spotify"` / `"open <browser> [<profile>]"` with
+    // immediate follow-up `"play ..."` or `"search ..."` so one window/tab opens cleanly.
     let mut merged: Vec<String> = Vec::with_capacity(raw_clauses.len());
     for clause in raw_clauses {
         if let Some(prev) = merged.last_mut() {
             let prev_is_yt_open = *prev == "open youtube" || *prev == "youtube kholo";
             let prev_is_sp_open = *prev == "open spotify" || *prev == "spotify kholo";
+            let prev_is_browser_open = !prev_is_yt_open
+                && !prev_is_sp_open
+                && starts_with_object_verb(prev) == Some("open")
+                && crate::browser::parse_browser_mention(prev).is_some()
+                && !prev.contains("search");
+
             let next_is_play = clause == "play"
                 || clause.starts_with("play ")
                 || clause.starts_with("song ")
                 || clause.starts_with("gana ");
+            let next_is_search = clause == "search"
+                || clause.starts_with("search ")
+                || clause.starts_with("dhundo ")
+                || clause.starts_with("khojo ");
+
             if (prev_is_yt_open && next_is_play && !clause.contains("spotify"))
                 || (prev_is_sp_open && next_is_play && !clause.contains("youtube"))
+            {
+                *prev = format!("{prev} and {clause}");
+                continue;
+            }
+            if prev_is_sp_open
+                && next_is_search
+                && !clause.contains("youtube")
+                && crate::browser::parse_browser_mention(&clause).is_none()
+            {
+                *prev = format!("{clause} on spotify");
+                continue;
+            }
+            if prev_is_yt_open
+                && next_is_search
+                && !clause.contains("spotify")
+                && crate::browser::parse_browser_mention(&clause).is_none()
+            {
+                *prev = format!("{clause} on youtube");
+                continue;
+            }
+            if prev_is_browser_open
+                && next_is_search
+                && !clause.contains("spotify")
+                && !clause.contains("youtube")
+                && !clause.contains("this browser")
+                && crate::browser::parse_browser_mention(&clause).is_none()
             {
                 *prev = format!("{prev} and {clause}");
                 continue;
@@ -238,6 +275,34 @@ fn is_standalone_action(s: &str) -> bool {
         "scroll",
         "page up",
         "page down",
+        "new tab",
+        "open new tab",
+        "open a new tab",
+        "close tab",
+        "close this tab",
+        "close current tab",
+        "reopen tab",
+        "reopen closed tab",
+        "restore tab",
+        "next tab",
+        "switch tab",
+        "previous tab",
+        "prev tab",
+        "last tab",
+        "go back",
+        "browser back",
+        "previous page",
+        "go forward",
+        "browser forward",
+        "next page",
+        "refresh",
+        "reload",
+        "refresh page",
+        "reload page",
+        "incognito",
+        "open incognito",
+        "private window",
+        "open private window",
         "search",
         "dhundo",
         "khojo",
@@ -282,6 +347,7 @@ fn is_standalone_action(s: &str) -> bool {
     PREFIXES
         .iter()
         .any(|p| trimmed == *p || trimmed.starts_with(&format!("{p} ")))
+        || crate::browser::classify_tab_action(trimmed).is_some()
         || find_word_phrase(trimmed, "volume").is_some()
         || find_word_phrase(trimmed, "brightness").is_some()
         || find_word_phrase(trimmed, "timer").is_some()
@@ -295,6 +361,7 @@ pub fn build_command_chain(raw_cmd: &str, apps: &[App]) -> Vec<String> {
     let mut result: Vec<String> = Vec::with_capacity(clauses.len());
     let mut inherited_verb: Option<&'static str> = None;
     let mut media_ctx: Option<MediaCtx> = None;
+    let mut browser_ctx: Option<String> = None;
 
     for clause in clauses {
         let mut c = clause.trim().to_string();
@@ -308,6 +375,13 @@ pub fn build_command_chain(raw_cmd: &str, apps: &[App]) -> Vec<String> {
                 media_ctx = Some(MediaCtx::YouTube);
             } else if c.contains("spotify") {
                 media_ctx = Some(MediaCtx::Spotify);
+            } else if (v == "open" || v == "focus")
+                && crate::browser::parse_browser_mention(&c).is_some()
+                && !c.contains(" and search ")
+                && !c.contains(" and dhundo ")
+                && !c.contains(" and khojo ")
+            {
+                browser_ctx = Some(c.clone());
             }
             result.push(c);
             continue;
@@ -315,6 +389,20 @@ pub fn build_command_chain(raw_cmd: &str, apps: &[App]) -> Vec<String> {
 
         if is_standalone_action(&c) {
             inherited_verb = None;
+            let is_search_clause = c == "search"
+                || c.starts_with("search ")
+                || c.starts_with("dhundo ")
+                || c.starts_with("khojo ");
+            if is_search_clause
+                && !c.contains("youtube")
+                && !c.contains("spotify")
+                && !c.contains("this browser")
+                && crate::browser::parse_browser_mention(&c).is_none()
+            {
+                if let Some(ref bctx) = browser_ctx {
+                    c = format!("{bctx} and {c}");
+                }
+            }
             if (c == "play" || c.starts_with("play "))
                 && !c.contains("youtube")
                 && !c.contains("spotify")
@@ -432,6 +520,35 @@ mod tests {
         assert_eq!(
             build_command_chain("open chrome and set timer 1 hour and 30 minutes", &apps),
             vec!["open chrome", "set timer 1 hour and 30 minutes"]
+        );
+    }
+
+    #[test]
+    fn preserves_browser_profile_search_chains_and_spotify_explicit_chains() {
+        let apps: Vec<App> = Vec::new();
+        assert_eq!(
+            build_command_chain("open chrome gg and search tom and jerry", &apps),
+            vec!["open chrome gg and search tom and jerry"]
+        );
+        assert_eq!(
+            build_command_chain("open chrome don't open it and search weather", &apps),
+            vec!["open chrome don t open it and search weather"]
+        );
+        assert_eq!(
+            build_command_chain("open chrome gg and maximize and search cats", &apps),
+            vec![
+                "open chrome gg",
+                "maximize",
+                "open chrome gg and search cats"
+            ]
+        );
+        assert_eq!(
+            build_command_chain("open spotify and search lofi beats", &apps),
+            vec!["search lofi beats on spotify"]
+        );
+        assert_eq!(
+            build_command_chain("open chrome and new tab and next tab", &apps),
+            vec!["open chrome", "new tab", "next tab"]
         );
     }
 }

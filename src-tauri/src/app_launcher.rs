@@ -5,11 +5,10 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
-use crate::media_native;
+use crate::browser;
 use crate::safety;
 use crate::wake_word::{norm, strip_phrases};
-use crate::window_mgr::{is_app_open, list_windows};
-use crate::youtube::YT_SESSION;
+use crate::window_mgr::list_windows;
 
 
 #[derive(Clone, Debug)]
@@ -155,25 +154,7 @@ pub fn find_running_browser_exe(target_stem: Option<&str>) -> Option<(String, St
 }
 
 pub fn open_url_in_target_browser(service: &str, url: &str) {
-    let exe_pair = match service {
-        "active_browser" => foreground_browser_exe().or_else(|| find_running_browser_exe(None)),
-        "chrome" | "msedge" | "brave" | "firefox" | "opera" => {
-            find_running_browser_exe(Some(service))
-        }
-        _ => None,
-    };
-
-    if let Some((stem, full_path)) = exe_pair {
-        let mut cmd = Command::new(&full_path);
-        if stem == "firefox" || stem == "waterfox" {
-            cmd.arg("--new-tab");
-        }
-        if cmd.arg(url).spawn().is_ok() {
-            return;
-        }
-    }
-
-    let _ = Command::new("explorer.exe").arg(url).spawn();
+    let _ = browser::open_url_with_profile(service, None, url);
 }
 
 pub fn contains_word_phrase(haystack: &str, phrase: &str) -> bool {
@@ -182,12 +163,133 @@ pub fn contains_word_phrase(haystack: &str, phrase: &str) -> bool {
     h.contains(&p)
 }
 
-pub fn parse_search_intent_with_state(
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchIntent {
+    pub service: String,
+    pub query: String,
+    pub profile: Option<String>,
+}
+
+fn strip_edge_search_connectors<'a>(tokens: &[&'a str]) -> Vec<&'a str> {
+    let is_leading_prep = |w: &str| matches!(w, "for" | "about" | "please" | "karo" | "koro" | "dao");
+    let is_trailing_conn = |w: &str| {
+        matches!(
+            w,
+            "in" | "on" | "at" | "using" | "with" | "via" | "from" | "ei" | "for" | "about"
+                | "please" | "karo" | "koro" | "dao" | "kardo"
+        )
+    };
+    let mut start = 0usize;
+    let mut end = tokens.len();
+    while start < end && is_leading_prep(tokens[start]) {
+        start += 1;
+    }
+    while end > start && is_trailing_conn(tokens[end - 1]) {
+        end -= 1;
+    }
+    tokens[start..end].to_vec()
+}
+
+fn clean_profile_tokens(tokens: &[&str]) -> Option<String> {
+    let mut start = 0usize;
+    let mut end = tokens.len();
+    while start < end
+        && matches!(
+            tokens[start],
+            "open" | "launch" | "start" | "run" | "in" | "on" | "at" | "using" | "with"
+                | "profile" | "profiles" | "account" | "user" | "browser" | "the" | "a" | "my"
+                | "e" | "te" | "mein" | "me" | "par"
+        )
+    {
+        start += 1;
+    }
+    while end > start
+        && matches!(
+            tokens[end - 1],
+            "profile" | "profiles" | "account" | "user" | "browser" | "please" | "karo" | "koro"
+                | "kardo" | "dao" | "kholo" | "e" | "te" | "mein" | "me" | "par" | "er" | "ka"
+                | "wala"
+        )
+    {
+        end -= 1;
+    }
+    if start >= end {
+        None
+    } else {
+        Some(tokens[start..end].join(" "))
+    }
+}
+
+fn extract_browser_search(
+    norm_text: &str,
+    b_start: usize,
+    b_end: usize,
+) -> (Option<String>, String) {
+    let words: Vec<&str> = norm_text.split_whitespace().collect();
+
+    // Compound form from chain merge: "open chrome <profile> and search <query>"
+    for conn in ["and search", "and dhundo", "and khojo"] {
+        if let Some(pos) = norm_text.find(&format!(" {conn}")) {
+            let left_words: Vec<&str> = norm_text[..pos].split_whitespace().collect();
+            let b_left_end = b_end.min(left_words.len());
+            let mut prof_src: Vec<&str> = Vec::new();
+            prof_src.extend_from_slice(&left_words[..b_start.min(left_words.len())]);
+            prof_src.extend_from_slice(&left_words[b_left_end..]);
+            let profile = clean_profile_tokens(&prof_src);
+
+            let after = norm_text[pos + 1 + conn.len()..].trim();
+            let right_words: Vec<&str> = after.split_whitespace().collect();
+            let query = strip_edge_search_connectors(&right_words).join(" ");
+            return (profile, query);
+        }
+    }
+
+    let Some(s_idx) = words
+        .iter()
+        .position(|w| matches!(*w, "search" | "dhundo" | "khojo"))
+    else {
+        return (None, String::new());
+    };
+
+    if b_start >= s_idx {
+        // Pattern: "search <query> in <browser> [<profile>]"
+        let raw_q = if s_idx + 1 < b_start {
+            strip_edge_search_connectors(&words[s_idx + 1..b_start])
+        } else {
+            strip_edge_search_connectors(&words[..s_idx])
+        };
+        let profile = clean_profile_tokens(&words[b_end..]);
+        return (profile, raw_q.join(" "));
+    }
+
+    // Pattern: "[in] <browser> [<profile>] search <query>" (or SOV "<browser> <query> search koro")
+    let after_search = strip_edge_search_connectors(&words[s_idx + 1..]);
+    let between = &words[b_end..s_idx];
+    if !after_search.is_empty() {
+        let profile = clean_profile_tokens(between);
+        return (profile, after_search.join(" "));
+    }
+
+    // SOV fallback (e.g. "chrome e <query> search koro")
+    if between.first().copied() == Some("profile") && between.len() >= 2 {
+        let prof = clean_profile_tokens(&between[..2]);
+        let q = strip_edge_search_connectors(&between[2..]).join(" ");
+        return (prof, q);
+    }
+    let clean_q: Vec<&str> = between
+        .iter()
+        .copied()
+        .filter(|w| !matches!(*w, "e" | "a" | "te" | "mein" | "me" | "par"))
+        .collect();
+    (None, strip_edge_search_connectors(&clean_q).join(" "))
+}
+
+pub fn parse_full_search_intent_with_state(
     text: &str,
-    yt_open: bool,
-    sp_open: bool,
-    yt_session_active: bool,
-) -> Option<(String, String)> {
+    _yt_open: bool,
+    _sp_open: bool,
+    _yt_session_active: bool,
+) -> Option<SearchIntent> {
     let norm_text = norm(text);
 
     let is_search = norm_text.starts_with("search")
@@ -206,119 +308,100 @@ pub fn parse_search_intent_with_state(
         || contains_word_phrase(&norm_text, "active browser")
         || contains_word_phrase(&norm_text, "browser");
 
-    let service = if norm_text.contains("spotify") {
-        "spotify".to_string()
-    } else if norm_text.contains("youtube") {
-        "youtube".to_string()
-    } else if explicit_this_browser {
-        "active_browser".to_string()
-    } else if contains_word_phrase(&norm_text, "chrome") {
-        "chrome".to_string()
-    } else if contains_word_phrase(&norm_text, "edge") {
-        "msedge".to_string()
-    } else if contains_word_phrase(&norm_text, "brave") {
-        "brave".to_string()
-    } else if contains_word_phrase(&norm_text, "firefox") {
-        "firefox".to_string()
-    } else if contains_word_phrase(&norm_text, "opera") {
-        "opera".to_string()
-    } else if norm_text.contains("google") {
-        "google".to_string()
-    } else if yt_open && !sp_open {
-        "youtube".to_string()
-    } else if sp_open && !yt_open {
-        "spotify".to_string()
-    } else if yt_open && sp_open {
-        if yt_session_active {
-            "youtube".to_string()
-        } else {
-            "spotify".to_string()
-        }
-    } else {
-        // Neither YouTube nor Spotify is running -> default to Browser Google search!
-        "google".to_string()
-    };
+    if norm_text.contains("spotify") {
+        let clean = strip_phrases(
+            &norm_text,
+            &[
+                "open spotify", "spotify kholo", "open", "kholo", "and",
+                "search", "dhundo", "khojo", "on spotify", "in spotify",
+                "spotify mein", "spotify me", "spotify par", "spotify",
+                "karo", "koro", "kardo", "kor", "kore", "dao", "please", "for", "about",
+            ],
+        );
+        return Some(SearchIntent {
+            service: "spotify".to_string(),
+            query: clean.split_whitespace().collect::<Vec<_>>().join(" "),
+            profile: None,
+        });
+    }
 
-    let clean = strip_phrases(&norm_text, &[
-        "search",
-        "dhundo",
-        "khojo",
-        "on youtube",
-        "in youtube",
-        "youtube mein",
-        "youtube me",
-        "youtube par",
-        "youtube",
-        "on spotify",
-        "in spotify",
-        "spotify mein",
-        "spotify me",
-        "spotify par",
-        "spotify",
-        "on google",
-        "in google",
-        "google mein",
-        "google me",
-        "google par",
-        "google",
-        "in this browser",
-        "on this browser",
-        "this browser",
-        "ei browser a",
-        "ei browser e",
-        "ei browser er",
-        "ei browser",
-        "current browser",
-        "active browser",
-        "in browser",
-        "on browser",
-        "browser mein",
-        "browser me",
-        "browser par",
-        "browser a",
-        "browser e",
-        "browser",
-        "in chrome",
-        "on chrome",
-        "chrome a",
-        "chrome e",
-        "chrome",
-        "in edge",
-        "on edge",
-        "edge a",
-        "edge e",
-        "edge",
-        "in brave",
-        "on brave",
-        "brave",
-        "in firefox",
-        "on firefox",
-        "firefox",
-        "in opera",
-        "on opera",
-        "opera",
-        "karo",
-        "koro",
-        "kardo",
-        "kor",
-        "kore",
-        "dao",
-        "please",
-        "for",
-        "about",
-    ]);
+    if norm_text.contains("youtube") {
+        let clean = strip_phrases(
+            &norm_text,
+            &[
+                "open youtube", "youtube kholo", "open", "kholo", "and",
+                "search", "dhundo", "khojo", "on youtube", "in youtube",
+                "youtube mein", "youtube me", "youtube par", "youtube",
+                "karo", "koro", "kardo", "kor", "kore", "dao", "please", "for", "about",
+            ],
+        );
+        return Some(SearchIntent {
+            service: "youtube".to_string(),
+            query: clean.split_whitespace().collect::<Vec<_>>().join(" "),
+            profile: None,
+        });
+    }
 
-    let clean_query = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    if explicit_this_browser {
+        let clean = strip_phrases(
+            &norm_text,
+            &[
+                "search", "dhundo", "khojo", "in this browser", "on this browser",
+                "this browser", "ei browser a", "ei browser e", "ei browser er", "ei browser",
+                "current browser", "active browser", "in browser", "on browser",
+                "browser mein", "browser me", "browser par", "browser a", "browser e", "browser",
+                "karo", "koro", "kardo", "kor", "kore", "dao", "please", "for", "about",
+            ],
+        );
+        return Some(SearchIntent {
+            service: "active_browser".to_string(),
+            query: clean.split_whitespace().collect::<Vec<_>>().join(" "),
+            profile: None,
+        });
+    }
 
-    Some((service, clean_query))
+    if let Some((kind, b_start, b_end)) = browser::parse_browser_mention(&norm_text) {
+        let (profile, query) = extract_browser_search(&norm_text, b_start, b_end);
+        return Some(SearchIntent {
+            service: kind.id().to_string(),
+            query,
+            profile,
+        });
+    }
+
+    // Default for unqualified "search ...": always Browser Google search, even when Spotify/YouTube are open.
+    let clean = strip_phrases(
+        &norm_text,
+        &[
+            "search", "dhundo", "khojo", "on google", "in google", "google mein",
+            "google me", "google par", "google", "karo", "koro", "kardo", "kor", "kore",
+            "dao", "please", "for", "about",
+        ],
+    );
+    Some(SearchIntent {
+        service: "google".to_string(),
+        query: clean.split_whitespace().collect::<Vec<_>>().join(" "),
+        profile: None,
+    })
+}
+
+pub fn parse_search_intent_with_state(
+    text: &str,
+    yt_open: bool,
+    sp_open: bool,
+    yt_session_active: bool,
+) -> Option<(String, String)> {
+    parse_full_search_intent_with_state(text, yt_open, sp_open, yt_session_active)
+        .map(|intent| (intent.service, intent.query))
+}
+
+pub fn parse_full_search_intent(text: &str) -> Option<SearchIntent> {
+    parse_full_search_intent_with_state(text, false, false, false)
 }
 
 // Parse search intent cleanly regardless of word order
 pub fn parse_search_intent(text: &str) -> Option<(String, String)> {
-    let yt_open = is_app_open("youtube");
-    let sp_open = is_app_open("spotify");
-    let yt_session_active = media_native::has_session(YT_SESSION);
-    parse_search_intent_with_state(text, yt_open, sp_open, yt_session_active)
+    parse_full_search_intent(text).map(|intent| (intent.service, intent.query))
 }
 
 // ---------- window management (win32) ----------
@@ -327,4 +410,61 @@ pub fn parse_search_intent(text: &str) -> Option<(String, String)> {
 pub fn launch_app_smart(a: &App) {
     println!("🚀 Launching: {}", a.name);
     launch(a);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_browser_profile_and_query_across_word_orders() {
+        assert_eq!(
+            parse_full_search_intent("open chrome gg and search tom and jerry"),
+            Some(SearchIntent {
+                service: "chrome".to_string(),
+                query: "tom and jerry".to_string(),
+                profile: Some("gg".to_string()),
+            })
+        );
+        assert_eq!(
+            parse_full_search_intent("open chrome profile ai heart and search rust"),
+            Some(SearchIntent {
+                service: "chrome".to_string(),
+                query: "rust".to_string(),
+                profile: Some("ai heart".to_string()),
+            })
+        );
+        assert_eq!(
+            parse_full_search_intent("open chrome and search cats"),
+            Some(SearchIntent {
+                service: "chrome".to_string(),
+                query: "cats".to_string(),
+                profile: None,
+            })
+        );
+        assert_eq!(
+            parse_full_search_intent("search weather in dhaka on edge profile work"),
+            Some(SearchIntent {
+                service: "msedge".to_string(),
+                query: "weather in dhaka".to_string(),
+                profile: Some("work".to_string()),
+            })
+        );
+        assert_eq!(
+            parse_full_search_intent("in firefox default search release notes"),
+            Some(SearchIntent {
+                service: "firefox".to_string(),
+                query: "release notes".to_string(),
+                profile: Some("default".to_string()),
+            })
+        );
+        assert_eq!(
+            parse_full_search_intent("search rust tauri on chrome don't open it"),
+            Some(SearchIntent {
+                service: "chrome".to_string(),
+                query: "rust tauri".to_string(),
+                profile: Some("don t open it".to_string()),
+            })
+        );
+    }
 }

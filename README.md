@@ -17,8 +17,8 @@ Nexus is a lightweight Windows desktop companion offering ambient voice automati
   - Speech-to-text via Google's **unofficial Chromium Speech Recognition v2** endpoint + offline wake-word detection (`Hey Nexus` [default], `Jarvis`, `Hey Nova`).
   - Voice-band speech gate (`300–3400 Hz`) and Core Audio screen-speaker bleed suppression so desk noise and screen audio do not trigger false detections.
   - Multi-command chaining (`"Hey Nexus, open Claude and Spotify and Antigravity"`, `"open Discord and next"`) with continuous capture while speaking and verb inheritance across targets.
-  - Media controls for Spotify and YouTube via Windows SMTC (play, pause, next, previous).
-  - System volume, per-app mixer, screen brightness, screenshot capture, window controls, and app launching.
+  - Media controls for Spotify (including Top Result green Play button UIA trigger) and YouTube via Windows SMTC (play, pause, next, previous).
+  - Offline Chromium/Firefox browser profile switching, browser-first `search ...` routing, positional/count tab commands, foreground-aware scrolling, system volume, per-app mixer, screen brightness, screenshot capture, window controls, and app launching.
   - Timed power actions (`Shutdown in 10 minutes`, `Restart in 5 minutes`, `Cancel Shutdown`; default 5s grace timer).
   - **Speech Recognition & Privacy Notice:** Speech-to-text uses Google's **unofficial/experimental Chromium v2 speech endpoint** (with **no official guarantee or SLA**). When the Voice module is enabled, audio after speech-gate checks is sent for transcription. If you prefer not to transmit voice audio externally, leave Voice disabled or mute the microphone at any time.
 - **Phone Link (Nexus Companion)**:
@@ -41,6 +41,7 @@ nexus/
 ├── mirror-engine/           # Native Rust ADB client, wireless manager & device mirror stream
 ├── src-tauri/src/           # Rust backend & Tauri v2 modules
 │   ├── executor/            # Command parser, timers, window & media actions
+│   ├── browser.rs           # Offline Chromium/Firefox profile discovery, launch & tab shortcuts
 │   ├── trackpad/            # UDP trackpad & mouse/keyboard injection
 │   ├── pill/                # Ambient floating status pill & Win32 renderer
 │   ├── modules/             # Circle to Search (cs/) & native D3D11/MF Screen Mirror (mirror*)
@@ -56,6 +57,7 @@ nexus/
 
 - **Streamlined Voice Command & Multi-Command Chains:** Replaced legacy wake words with `Hey Nexus` (default), `Jarvis`, and `Hey Nova`; added voice-band filtering + screen-speaker bleed gating, and continuous multi-command execution with verb inheritance.
 - **Removed Nexus Share:** Removed PC <-> Phone file-transfer components cleanly across the desktop and Android companion apps.
+- **Offline Browser Profile Switching & Focused Automation:** Added Chromium (`Local State`) / Firefox (`profiles.ini`) profile discovery with startup-picker bypass, browser-first default `search ...` routing, positional/count tab shortcuts, foreground-aware scrolling, `%20` URI query encoding, and Spotify Top Result Play UIA targeting.
 - **Refreshed Nexus Branding & Companion Icons:** Applied the updated monochrome Nexus logo across desktop UI, window/tray/installer icons, and Android `NexusCompanion` Material You UI.
 
 ## Build

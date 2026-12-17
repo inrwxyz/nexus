@@ -70,7 +70,7 @@ pub fn url_encode(s: &str) -> String {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 out.push(b as char);
             }
-            b' ' => out.push('+'),
+            b' ' => out.push_str("%20"),
             _ => out.push_str(&format!("%{:02X}", b)),
         }
     }
@@ -337,6 +337,13 @@ mod tests {
         assert_eq!(extract_command("tell me about nexus phone", true, "nexus"), None);
         assert_eq!(extract_command("hey google pause", true, "nexus"), None);
         assert_eq!(extract_command("alexa volume up", true, "nova"), None);
+    }
+
+    #[test]
+    fn url_encode_uses_percent_20_never_plus_for_spaces() {
+        let encoded = url_encode("so pretty & chill");
+        assert_eq!(encoded, "so%20pretty%20%26%20chill");
+        assert!(!encoded.contains('+'));
     }
 
     #[test]

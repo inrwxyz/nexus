@@ -105,20 +105,51 @@ pub(crate) fn try_system_command(lnorm: &str) -> Option<bool> {
 
 /// Handle mouse wheel scrolling, window minimize, and explicit app close phrases.
 pub(crate) fn try_scroll_minimize_close(lnorm: &str) -> Option<bool> {
+    if lnorm.contains("scroll top") || lnorm.contains("scroll to top") {
+        println!("📜 Scrolling to top...");
+        crate::trackpad::press_combo(&[0x11, 0x24]); // Ctrl+Home
+        return Some(true);
+    }
+
+    if lnorm.contains("scroll bottom") || lnorm.contains("scroll to bottom") {
+        println!("📜 Scrolling to bottom...");
+        crate::trackpad::press_combo(&[0x11, 0x23]); // Ctrl+End
+        return Some(true);
+    }
+
+    let scroll_mag = if lnorm.contains("halka")
+        || lnorm.contains("little")
+        || lnorm.contains("a bit")
+        || lnorm.contains("slightly")
+        || lnorm.contains("thoda")
+    {
+        240
+    } else if lnorm.contains("fast")
+        || lnorm.contains("more")
+        || lnorm.contains("a lot")
+        || lnorm.contains("beshi")
+        || lnorm.contains("onek")
+        || lnorm.contains("deep")
+    {
+        960
+    } else {
+        480
+    };
+
     if lnorm.contains("scroll down")
         || lnorm == "scroll"
         || lnorm == "page down"
         || lnorm.contains("scroll niche")
         || lnorm.contains("halka scroll")
     {
-        println!("📜 Scrolling down...");
-        scroll(-240);
+        println!("📜 Scrolling down foreground window ({scroll_mag})...");
+        scroll(-scroll_mag);
         return Some(true);
     }
 
     if lnorm.contains("scroll up") || lnorm == "page up" || lnorm.contains("scroll upor") {
-        println!("📜 Scrolling up...");
-        scroll(240);
+        println!("📜 Scrolling up foreground window ({scroll_mag})...");
+        scroll(scroll_mag);
         return Some(true);
     }
 

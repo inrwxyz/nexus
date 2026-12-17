@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 
-use crate::app_launcher::{open_url_in_target_browser, parse_search_intent, App, LAST_YOUTUBE_VIDEOS};
+use crate::app_launcher::{parse_full_search_intent, App, LAST_YOUTUBE_VIDEOS};
+use crate::browser;
 use crate::input::send_key;
 use crate::media_native;
 use crate::spotify::{is_sp_target, launch_spotify, open_spotify_app, sp_previous, SP_SESSION};
@@ -350,27 +351,34 @@ pub(crate) fn try_search_and_play(
     apps: &[App],
     media_open: &mut MediaOpenCache,
 ) -> Option<bool> {
-    if let Some((service, query)) = parse_search_intent(lnorm) {
-        let is_browser_target = !matches!(service.as_str(), "spotify" | "youtube");
+    if let Some(intent) = parse_full_search_intent(lnorm) {
+        let service = intent.service.as_str();
+        let query = intent.query.as_str();
+        let prof = intent.profile.as_deref();
+        let is_browser_target = !matches!(service, "spotify" | "youtube");
         if query.is_empty() {
             println!("🔍 Opening {}...", service);
             if service == "spotify" {
                 launch_spotify(None);
             } else if is_browser_target {
-                open_url_in_target_browser(&service, "https://www.google.com/");
+                browser::open_url_with_profile(service, prof, "https://www.google.com/");
             } else {
                 open_youtube(apps);
             }
             return Some(true);
         }
 
-        match service.as_str() {
-            "spotify" => launch_spotify(Some(&query)),
-            "youtube" => search_youtube(apps, &query),
+        match service {
+            "spotify" => launch_spotify(Some(query)),
+            "youtube" => search_youtube(apps, query),
             _ => {
-                let url = format!("https://www.google.com/search?q={}", url_encode(&query));
-                println!("🌐 Searching in {}: {}", service, query);
-                open_url_in_target_browser(&service, &url);
+                let url = format!("https://www.google.com/search?q={}", url_encode(query));
+                if let Some(p) = prof {
+                    println!("🌐 Searching in {} (profile {}): {}", service, p, query);
+                } else {
+                    println!("🌐 Searching in {}: {}", service, query);
+                }
+                browser::open_url_with_profile(service, prof, &url);
             }
         }
         return Some(true);

@@ -71,6 +71,42 @@ pub(crate) fn open_spotify_app() {
     }
 }
 
+fn click_screen_point(x: i32, y: i32) {
+    unsafe {
+        SetCursorPos(x, y);
+        let mut inputs: [INPUT; 2] = std::mem::zeroed();
+        inputs[0].r#type = INPUT_MOUSE;
+        inputs[0].Anonymous.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+        inputs[1].r#type = INPUT_MOUSE;
+        inputs[1].Anonymous.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        SendInput(2, inputs.as_mut_ptr(), std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+fn handle_uia_play_output(out: std::process::Output, label: &str) -> bool {
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if out.status.code() == Some(0) {
+        if !stdout.is_empty() {
+            println!("🧭 {label}: {stdout}");
+        }
+        return true;
+    }
+    if out.status.code() == Some(2) {
+        let coords = stdout.strip_prefix("CLICK:").unwrap_or(&stdout);
+        if let Some((xs, ys)) = coords.split_once(',') {
+            if let (Ok(x), Ok(y)) = (xs.trim().parse::<i32>(), ys.trim().parse::<i32>()) {
+                println!("🎯 Clicking Spotify play button at ({}, {}) in native Rust", x, y);
+                click_screen_point(x, y);
+                return true;
+            }
+        }
+    }
+    if !stdout.is_empty() {
+        println!("🧭 {label}: {stdout}");
+    }
+    false
+}
+
 // Natively triggers the big green circular Play button in Spotify via Windows UI Automation
 pub(crate) fn trigger_spotify_play_button() -> bool {
     let hwnd_val = find_spotify_hwnd().map(|h| h as usize).unwrap_or(0);
@@ -159,26 +195,8 @@ exit 3
         .output();
 
     if let Ok(out) = output {
-        if out.status.code() == Some(0) {
-            println!("✅ Successfully invoked Spotify play button via InvokePattern");
+        if handle_uia_play_output(out, "Spotify Play") {
             return true;
-        } else if out.status.code() == Some(2) {
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if let Some((xs, ys)) = s.split_once(',') {
-                if let (Ok(x), Ok(y)) = (xs.trim().parse::<i32>(), ys.trim().parse::<i32>()) {
-                    println!("🎯 Clicking Spotify play button at ({}, {}) in native Rust", x, y);
-                    unsafe {
-                        SetCursorPos(x, y);
-                        let mut inputs: [INPUT; 2] = std::mem::zeroed();
-                        inputs[0].r#type = INPUT_MOUSE;
-                        inputs[0].Anonymous.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-                        inputs[1].r#type = INPUT_MOUSE;
-                        inputs[1].Anonymous.mi.dwFlags = MOUSEEVENTF_LEFTUP;
-                        SendInput(2, inputs.as_mut_ptr(), std::mem::size_of::<INPUT>() as i32);
-                    }
-                    return true;
-                }
-            }
         }
     }
 
@@ -198,30 +216,60 @@ $seen = @()
 while (((Get-Date) - $start).TotalSeconds -lt 14) {
   $pids = @(Get-Process Spotify -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
   $wins = $AE::RootElement.FindAll($TS::Children, [System.Windows.Automation.Condition]::TrueCondition)
+  $hero = $null; $heroY = [double]::MaxValue
   $best = $null; $bestScore = 0; $fallback = $null
   foreach ($w in $wins) {
     if ($pids -notcontains $w.Current.ProcessId) { continue }
     $rect = $w.Current.BoundingRectangle
+    if ($rect.Width -lt 200 -or $rect.Height -lt 200) { continue }
+    $minX = $rect.X + ($rect.Width * 0.20)
+    $minY = $rect.Y + 90
+    $maxY = $rect.Y + $rect.Height - 110
+    $heroMaxY = $rect.Y + ($rect.Height * 0.56)
     $bs = $w.FindAll($TS::Descendants, $btn)
     foreach ($b in $bs) {
       $n = $b.Current.Name
-      if (-not $n -or $n -notlike 'Play *' -or $n -like 'Play / Pause*') { continue }
-      $seen += $n
-      $nl = $n.ToLower(); $s = 0
-      foreach ($t in $tokens) { if ($nl.Contains($t)) { $s++ } }
-      if ($s -gt $bestScore) { $best = $b; $bestScore = $s }
+      $aid = $b.Current.AutomationId
+      if (-not $n -and $aid -ne 'play-button') { continue }
+      if ($n -like 'Play / Pause*' -or $n -like 'Play queue*') { continue }
+      $isPlayExact = ($n -eq 'Play') -or ($aid -eq 'play-button')
+      $isPlayItem = ($n -like 'Play *')
+      if (-not ($isPlayExact -or $isPlayItem)) { continue }
       $br = $b.Current.BoundingRectangle
-      if (-not $fallback -and $br.X -gt ($rect.X + $rect.Width * 0.25) -and $br.Y -gt ($rect.Y + 90)) { $fallback = $b }
+      if ($br.Width -le 0 -or $br.Height -le 0) { continue }
+      if ($br.X -lt $minX -or $br.Y -lt $minY -or $br.Y -ge $maxY) { continue }
+      $seen += "$n [$aid]"
+      if (($isPlayExact -or $br.Width -ge 38) -and $br.Y -lt $heroMaxY) {
+        if ($br.Y -lt $heroY) {
+          $hero = $b; $heroY = $br.Y
+        }
+      }
+      if ($isPlayItem) {
+        $nl = $n.ToLower(); $s = 0
+        foreach ($t in $tokens) { if ($nl.Contains($t)) { $s++ } }
+        if ($s -gt $bestScore) { $best = $b; $bestScore = $s }
+        if (-not $fallback) { $fallback = $b }
+      }
     }
   }
-  $target = $best
-  if (-not $target -and ((Get-Date) - $start).TotalSeconds -gt 6) { $target = $fallback }
+  $target = if ($hero) { $hero } elseif (((Get-Date) - $start).TotalSeconds -gt 2.5) {
+    if ($best) { $best } else { $fallback }
+  } else { $null }
   if ($target) {
+    $tName = $target.Current.Name
     try {
       $target.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-      Write-Output ('OK: ' + $target.Current.Name)
+      Write-Output ('OK: ' + $tName)
       exit 0
-    } catch {}
+    } catch {
+      $tr = $target.Current.BoundingRectangle
+      if ($tr.Width -gt 0 -and $tr.Height -gt 0) {
+        $cx = [int]($tr.X + $tr.Width / 2)
+        $cy = [int]($tr.Y + $tr.Height / 2)
+        Write-Output "CLICK:$cx,$cy"
+        exit 2
+      }
+    }
   }
   Start-Sleep -Milliseconds 500
 }
@@ -235,10 +283,7 @@ exit 3
         .creation_flags(CREATE_NO_WINDOW)
         .output()
     {
-        Ok(o) => {
-            println!("🧭 Spotify UIA: {}", String::from_utf8_lossy(&o.stdout).trim());
-            o.status.code() == Some(0)
-        }
+        Ok(o) => handle_uia_play_output(o, "Spotify UIA"),
         Err(e) => {
             println!("⚠️ powershell error: {e}");
             false
