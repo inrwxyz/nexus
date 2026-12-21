@@ -222,8 +222,10 @@ fn split_raw_clauses(raw: &str, apps: &[App]) -> Vec<String> {
             }
             if prev_is_browser_open
                 && next_is_search
-                && !clause.contains("spotify")
-                && !clause.contains("youtube")
+                && !clause.contains("on spotify")
+                && !clause.contains("in spotify")
+                && !clause.contains("on youtube")
+                && !clause.contains("in youtube")
                 && !clause.contains("this browser")
                 && crate::browser::parse_browser_mention(&clause).is_none()
             {
@@ -377,11 +379,17 @@ pub fn build_command_chain(raw_cmd: &str, apps: &[App]) -> Vec<String> {
                 media_ctx = Some(MediaCtx::Spotify);
             } else if (v == "open" || v == "focus")
                 && crate::browser::parse_browser_mention(&c).is_some()
-                && !c.contains(" and search ")
-                && !c.contains(" and dhundo ")
-                && !c.contains(" and khojo ")
             {
-                browser_ctx = Some(c.clone());
+                let ctx_prefix = c
+                    .split(" and search ")
+                    .next()
+                    .and_then(|s| s.split(" and dhundo ").next())
+                    .and_then(|s| s.split(" and khojo ").next())
+                    .unwrap_or(&c)
+                    .trim();
+                if !ctx_prefix.is_empty() {
+                    browser_ctx = Some(ctx_prefix.to_string());
+                }
             }
             result.push(c);
             continue;
@@ -394,8 +402,10 @@ pub fn build_command_chain(raw_cmd: &str, apps: &[App]) -> Vec<String> {
                 || c.starts_with("dhundo ")
                 || c.starts_with("khojo ");
             if is_search_clause
-                && !c.contains("youtube")
-                && !c.contains("spotify")
+                && !c.contains("on youtube")
+                && !c.contains("in youtube")
+                && !c.contains("on spotify")
+                && !c.contains("in spotify")
                 && !c.contains("this browser")
                 && crate::browser::parse_browser_mention(&c).is_none()
             {
@@ -549,6 +559,19 @@ mod tests {
         assert_eq!(
             build_command_chain("open chrome and new tab and next tab", &apps),
             vec!["open chrome", "new tab", "next tab"]
+        );
+        assert_eq!(
+            build_command_chain(
+                "open chrome and search wikipedia and open new tab and search amazon and open new tab and search youtube",
+                &apps
+            ),
+            vec![
+                "open chrome and search wikipedia",
+                "open new tab",
+                "open chrome and search amazon",
+                "open new tab",
+                "open chrome and search youtube",
+            ]
         );
     }
 }

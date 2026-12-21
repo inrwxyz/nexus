@@ -1,5 +1,6 @@
 //! Command normalization, intent parsing, and Windows/media execution pipeline.
 
+mod browser_batch;
 mod chain;
 mod media_cmds;
 mod parser;
@@ -126,10 +127,28 @@ pub fn execute_command(
     }
 
     let mut any_ok = false;
-    for cmd in commands {
-        if execute_single_command(&cmd, vocab, apps, aliases, voice_inst) {
+    let mut i = 0usize;
+    while i < commands.len() {
+        if let Some(batch) = browser_batch::collect_browser_tab_batch(&commands, i) {
+            println!(
+                "🌐 Opening {} tab(s) in {} (single window)",
+                batch.urls.len(),
+                batch.service
+            );
+            if crate::browser::open_urls_with_profile(
+                &batch.service,
+                batch.profile.as_deref(),
+                &batch.urls,
+            ) {
+                any_ok = true;
+            }
+            i += batch.consumed;
+            continue;
+        }
+        if execute_single_command(&commands[i], vocab, apps, aliases, voice_inst) {
             any_ok = true;
         }
+        i += 1;
     }
     any_ok
 }

@@ -77,6 +77,8 @@ enum AsyncMsg {
     Devices(Result<Vec<nexus_mirror_engine::DeviceInfo>, String>),
     MirrorAction(Result<String, String>),
     UpdateResult(updater::UpdateCheck),
+    UpdateProgress(u8),
+    UpdateInstallResult(Result<std::path::PathBuf, String>),
 }
 
 fn async_queue() -> &'static Mutex<Vec<AsyncMsg>> {
@@ -620,14 +622,30 @@ impl WindowCtx {
                 }
             }
             HitAction::CheckUpdates => {
-                if let Some(url) = self.st.update_release_url.clone() {
-                    if self.st.update_available.is_some() && crate::safety::url_allowed(&url) {
-                        let _ = std::process::Command::new("explorer.exe").arg(url).spawn();
+                if self.st.update_checking || self.st.update_downloading {
+                    return;
+                }
+                if self.st.update_available.is_some() {
+                    if let Some(info) = self.st.update_info.clone().filter(|u| u.asset_url.is_some()) {
+                        self.st.update_downloading = true;
+                        self.st.update_progress = 0;
+                        self.st.update_status =
+                            format!("Downloading Nexus v{} installer…", info.latest_version);
+                        let hwnd = self.hwnd;
+                        std::thread::spawn(move || {
+                            let res = updater::download_and_launch_installer(&info, |pct| {
+                                post_async(hwnd, AsyncMsg::UpdateProgress(pct));
+                            });
+                            post_async(hwnd, AsyncMsg::UpdateInstallResult(res));
+                        });
                         return;
                     }
-                }
-                if self.st.update_checking {
-                    return;
+                    if let Some(url) = self.st.update_release_url.clone() {
+                        if crate::safety::url_allowed(&url) {
+                            let _ = std::process::Command::new("explorer.exe").arg(url).spawn();
+                            return;
+                        }
+                    }
                 }
                 self.st.update_checking = true;
                 self.st.update_status = "Checking GitHub Releases…".to_string();
@@ -787,10 +805,13 @@ impl WindowCtx {
                     self.st.mirror_running = false;
                     self.st.mirror_status = "Not running".to_string();
                 }
-                UiEvent::UpdateAvailable(ver) => {
+                UiEvent::UpdateAvailable(info) => {
+                    let ver = info.latest_version.clone();
                     self.st.update_available = Some(ver.clone());
-                    self.st.update_release_url = Some(updater::RELEASES_URL.to_string());
+                    self.st.update_release_url = Some(info.release_url.clone());
+                    self.st.update_info = Some(*info);
                     self.st.update_status = format!("Update available: v{ver}");
+                    self.show_toast(format!("Update v{ver} available — open About to install"));
                 }
                 UiEvent::TriggerCircleSearch => {
                     let _ = circle_search::trigger_circle_search();
@@ -846,12 +867,36 @@ impl WindowCtx {
                         self.st.update_status = format!("Update check failed: {err}");
                     } else if u.available {
                         self.st.update_available = Some(u.latest_version.clone());
-                        self.st.update_release_url = Some(u.release_url);
+                        self.st.update_release_url = Some(u.release_url.clone());
                         self.st.update_status = format!("Update available: v{}", u.latest_version);
+                        self.st.update_info = Some(u);
                     } else {
                         self.st.update_available = None;
+                        self.st.update_info = None;
                         self.st.update_release_url = None;
                         self.st.update_status = format!("Up to date (v{})", u.current_version);
+                    }
+                }
+                AsyncMsg::UpdateProgress(pct) => {
+                    self.st.update_progress = pct;
+                    self.st.update_status = format!("Downloading update… {pct}%");
+                }
+                AsyncMsg::UpdateInstallResult(res) => {
+                    self.st.update_downloading = false;
+                    match res {
+                        Ok(_) => {
+                            self.st.update_status = "Installer launched — closing Nexus…".to_string();
+                            scrcpy::sc_stop();
+                            self.remove_tray_icon();
+                            unsafe {
+                                DestroyWindow(self.hwnd as _);
+                                PostQuitMessage(0);
+                            }
+                        }
+                        Err(err) => {
+                            self.st.update_status = format!("Update failed: {err}");
+                            self.show_toast("Update failed — see About for details");
+                        }
                     }
                 }
             }

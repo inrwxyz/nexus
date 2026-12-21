@@ -1,18 +1,20 @@
-// brightness.rs — native screen brightness for voice / phone commands.
+// brightness.rs — native screen brightness with first-install exclusive backend detection.
 //
-// Same three layers Inex Island already uses (tested there), so both apps behave alike:
-//   1. DDC/CI  (SetMonitorBrightness)   → external monitors
-//   2. WMI     (WmiSetBrightness)       → laptop panels
-//   3. Gamma ramp (SetDeviceGammaRamp)  → software dim on top, never fully black (floor 15 %)
+// Matches Inex Island's approach: detects once on first run after install which single backend
+// works on this PC and persists it in `%LOCALAPPDATA%\Nexus\brightness_mode.txt`:
+//   - Wmi   : Laptop internal panel via WMI (`WmiMonitorBrightness` / `WmiSetBrightness`)
+//   - Ddc   : External desktop monitor via Win32 DDC/CI (`SetMonitorBrightness`)
+//   - Gamma : Last-resort GPU gamma ramp only when neither WMI nor DDC/CI exists (floor 15%)
 //
-// No helper processes (no powershell / cmd). Nothing stays resident: every call runs on a
-// short-lived thread (clean COM state, independent of the voice thread) and exits, so the
-// idle cost in RAM / CPU is zero.
+// Subsequent calls load the cached mode directly without probing or touching other backends.
+// Every call runs on a short-lived thread (clean COM state, zero idle RAM/CPU).
 //
 //   brightness::handle_voice_command(lnorm) -> Option<bool>   "brightness up", "set brightness 40" ...
 
 use serde::{Deserialize, Serialize};
 use std::ffi::c_void;
+use std::path::PathBuf;
+use std::sync::OnceLock;
 use windows_sys::Win32::Devices::Display::{
     DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
     GetPhysicalMonitorsFromHMONITOR, SetMonitorBrightness, PHYSICAL_MONITOR,
@@ -23,6 +25,64 @@ use windows_sys::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
 const STEP: i32 = 10;
 /// Used for up / down when this PC reports no readable level (same default Island uses).
 const UNKNOWN_LEVEL: u32 = 100;
+static MODE: OnceLock<BrightnessMode> = OnceLock::new();
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum BrightnessMode {
+    Wmi,
+    Ddc,
+    Gamma,
+}
+
+fn mode_path() -> PathBuf {
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let dir = PathBuf::from(local).join("Nexus");
+        let _ = std::fs::create_dir_all(&dir);
+        return dir.join("brightness_mode.txt");
+    }
+    PathBuf::from("brightness_mode.txt")
+}
+
+pub fn parse_mode(raw: &str) -> Option<BrightnessMode> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "wmi" => Some(BrightnessMode::Wmi),
+        "ddc" => Some(BrightnessMode::Ddc),
+        "gamma" => Some(BrightnessMode::Gamma),
+        _ => None,
+    }
+}
+
+pub fn mode_as_str(mode: BrightnessMode) -> &'static str {
+    match mode {
+        BrightnessMode::Wmi => "wmi",
+        BrightnessMode::Ddc => "ddc",
+        BrightnessMode::Gamma => "gamma",
+    }
+}
+
+pub fn resolve_mode(has_wmi: bool, has_ddc: bool) -> BrightnessMode {
+    if has_wmi {
+        BrightnessMode::Wmi
+    } else if has_ddc {
+        BrightnessMode::Ddc
+    } else {
+        BrightnessMode::Gamma
+    }
+}
+
+fn load_saved_mode() -> Option<BrightnessMode> {
+    std::fs::read_to_string(mode_path())
+        .ok()
+        .and_then(|s| parse_mode(&s))
+}
+
+fn save_mode(mode: BrightnessMode) {
+    let _ = std::fs::write(mode_path(), mode_as_str(mode));
+}
+
+fn default_true() -> bool {
+    true
+}
 
 #[link(name = "gdi32")]
 extern "system" {
@@ -33,20 +93,26 @@ extern "system" {
 #[serde(rename = "WmiMonitorBrightness")]
 #[serde(rename_all = "PascalCase")]
 struct MonitorBrightness {
+    #[serde(default = "default_true")]
+    active: bool,
     current_brightness: u8,
 }
 
 #[derive(Deserialize, Debug)]
 #[serde(rename = "WmiMonitorBrightnessMethods")]
+#[serde(rename_all = "PascalCase")]
 struct MonitorMethods {
     #[serde(rename = "__Path")]
     path: String,
+    #[serde(default = "default_true")]
+    active: bool,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct SetBrightnessIn {
-    timeout: u32,
+    // WMI IWbemClassObject::Put requires VT_I4 for uint32 Timeout and VT_UI1 for uint8 Brightness.
+    timeout: i32,
     brightness: u8,
 }
 
@@ -112,10 +178,23 @@ fn ddc_set(level: u32) -> bool {
     }
 }
 
+fn has_wmi_methods(con: &wmi::WMIConnection) -> bool {
+    con.raw_query::<MonitorMethods>("SELECT * FROM WmiMonitorBrightnessMethods")
+        .map(|items| !items.is_empty())
+        .unwrap_or(false)
+}
+
+fn read_wmi_brightness(con: &wmi::WMIConnection) -> Option<u32> {
+    let list = con.query::<MonitorBrightness>().ok()?;
+    list.iter()
+        .find(|b| b.active)
+        .or_else(|| list.first())
+        .map(|b| (b.current_brightness as u32).min(100))
+}
+
 fn wmi_get() -> Option<u32> {
     let con = wmi_connect()?;
-    let list = con.query::<MonitorBrightness>().ok()?;
-    list.first().map(|b| b.current_brightness as u32)
+    read_wmi_brightness(&con)
 }
 
 fn wmi_set(level: u32) -> bool {
@@ -123,13 +202,17 @@ fn wmi_set(level: u32) -> bool {
     let items: Vec<MonitorMethods> = con
         .raw_query("SELECT * FROM WmiMonitorBrightnessMethods")
         .unwrap_or_default();
+    if items.is_empty() {
+        return false;
+    }
+    let has_active = items.iter().any(|m| m.active);
     let mut ok = false;
-    for m in items {
+    for m in items.iter().filter(|m| !has_active || m.active) {
         ok |= con
             .exec_instance_method::<MonitorMethods, SetBrightnessIn, NoOut>(
                 &m.path,
                 "WmiSetBrightness",
-                SetBrightnessIn { timeout: 0, brightness: level as u8 },
+                SetBrightnessIn { timeout: 0, brightness: level.min(100) as u8 },
             )
             .is_ok();
     }
@@ -163,19 +246,49 @@ fn on_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Optio
     std::thread::spawn(f).join().ok()
 }
 
-/// Current brightness 0..100 (monitor first, then laptop panel). None if unreadable.
-pub fn get() -> Option<u32> {
-    on_thread(|| ddc_get().or_else(wmi_get)).flatten()
+fn ensure_mode() -> BrightnessMode {
+    if let Some(&m) = MODE.get() {
+        return m;
+    }
+    if let Some(saved) = load_saved_mode() {
+        let _ = MODE.set(saved);
+        return saved;
+    }
+    let mode = on_thread(|| {
+        let has_wmi = wmi_connect()
+            .as_ref()
+            .filter(|c| has_wmi_methods(c))
+            .and_then(read_wmi_brightness)
+            .is_some();
+        let has_ddc = if !has_wmi { ddc_get().is_some() } else { false };
+        resolve_mode(has_wmi, has_ddc)
+    })
+    .unwrap_or(BrightnessMode::Gamma);
+    save_mode(mode);
+    let _ = MODE.set(mode);
+    println!("🔆 Detected exclusive brightness backend: {}", mode_as_str(mode));
+    mode
 }
 
-/// Sets brightness 0..100 through all three layers. True if the screen actually took it.
+/// Current brightness 0..100 from the detected exclusive backend. None if unreadable.
+pub fn get() -> Option<u32> {
+    let mode = ensure_mode();
+    on_thread(move || match mode {
+        BrightnessMode::Wmi => wmi_get(),
+        BrightnessMode::Ddc => ddc_get(),
+        BrightnessMode::Gamma => None,
+    })
+    .flatten()
+}
+
+/// Sets brightness 0..100 using ONLY the cached exclusive backend (matches Inex Island).
 pub fn set(level: u32) -> bool {
     let level = level.min(100);
-    on_thread(move || {
-        let ddc = ddc_set(level);
-        let gamma = gamma_set(level);
-        let wmi = wmi_set(level);
-        ddc || wmi || gamma
+    let mode = ensure_mode();
+    on_thread(move || match mode {
+        BrightnessMode::Wmi => wmi_set(level),
+        BrightnessMode::Ddc => ddc_set(level),
+        BrightnessMode::Gamma => gamma_set(level),
     })
     .unwrap_or(false)
 }
@@ -284,4 +397,23 @@ pub fn handle_voice_command(l: &str) -> Option<bool> {
         return Some(change(-STEP));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_and_roundtrips_brightness_modes_exclusively() {
+        assert_eq!(resolve_mode(true, true), BrightnessMode::Wmi);
+        assert_eq!(resolve_mode(true, false), BrightnessMode::Wmi);
+        assert_eq!(resolve_mode(false, true), BrightnessMode::Ddc);
+        assert_eq!(resolve_mode(false, false), BrightnessMode::Gamma);
+
+        for mode in [BrightnessMode::Wmi, BrightnessMode::Ddc, BrightnessMode::Gamma] {
+            assert_eq!(parse_mode(mode_as_str(mode)), Some(mode));
+        }
+        assert_eq!(parse_mode(" WMI \n"), Some(BrightnessMode::Wmi));
+        assert_eq!(parse_mode("unknown"), None);
+    }
 }

@@ -5,6 +5,7 @@ pub mod audio_native;
 pub mod audio_switch;
 pub mod brightness;
 pub mod browser;
+pub mod browser_tabs;
 pub mod clipboard_sync;
 pub mod companion;
 pub mod engine;
@@ -24,7 +25,6 @@ pub mod screenshot;
 pub mod server;
 pub mod settings;
 pub mod sound;
-pub mod speech_filter;
 pub mod spotify;
 pub mod trackpad;
 pub mod ui;
@@ -174,7 +174,7 @@ fn main() {
                 std::thread::sleep(Duration::from_secs(6));
                 let res = updater::check_latest_release();
                 if res.available && !res.latest_version.is_empty() {
-                    events::emit_update_available(res.latest_version);
+                    events::emit_update_available(res);
                 }
             });
         }

@@ -24,6 +24,7 @@ use crate::MIC_MUTED;
 #[allow(clippy::too_many_arguments)]
 fn dispatch_heard_command(
     raw_cmd: &str,
+    alternatives: &[String],
     vocab: &crate::vocab::Vocab,
     apps: &mut [crate::app_launcher::App],
     aliases: &mut std::collections::HashMap<String, String>,
@@ -32,20 +33,35 @@ fn dispatch_heard_command(
     use_pill: bool,
     use_island: bool,
 ) {
-    let ok = execute_command(raw_cmd, vocab, apps, aliases, Some(v));
+    let mut matched_cmd = raw_cmd;
+    let mut ok = execute_command(raw_cmd, vocab, apps, aliases, Some(v));
+
+    if !ok {
+        for alt in alternatives {
+            let trimmed = alt.trim();
+            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(raw_cmd) {
+                continue;
+            }
+            if execute_command(trimmed, vocab, apps, aliases, Some(v)) {
+                matched_cmd = trimmed;
+                ok = true;
+                break;
+            }
+        }
+    }
 
     if use_island {
         island_bridge::notify_done(ok);
     } else if use_pill {
-        pill.show_action(raw_cmd, ok);
+        pill.show_action(matched_cmd, ok);
     }
 
     events::emit_voice(
         "action",
         if ok {
-            format!("Action: \"{}\" (Success)", raw_cmd)
+            format!("Action: \"{}\" (Success)", matched_cmd)
         } else {
-            format!("Action: \"{}\" (Failed)", raw_cmd)
+            format!("Action: \"{}\" (Failed)", matched_cmd)
         },
         if ok { "Completed" } else { "Unknown" },
     );
@@ -169,6 +185,7 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>) {
 
                                     dispatch_heard_command(
                                         next_cmd,
+                                        &next_heard.alternatives,
                                         &vocab,
                                         &mut apps,
                                         &mut aliases,
@@ -211,6 +228,7 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>) {
 
                             dispatch_heard_command(
                                 &cmd,
+                                &[],
                                 &vocab,
                                 &mut apps,
                                 &mut aliases,

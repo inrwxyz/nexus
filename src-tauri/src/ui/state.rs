@@ -289,7 +289,10 @@ pub struct UiState {
 
     // About / Updates
     pub update_checking: bool,
+    pub update_downloading: bool,
+    pub update_progress: u8,
     pub update_available: Option<String>,
+    pub update_info: Option<crate::updater::UpdateCheck>,
     pub update_release_url: Option<String>,
     pub update_status: String,
 
@@ -359,7 +362,10 @@ impl UiState {
             reset_armed_at: None,
 
             update_checking: false,
+            update_downloading: false,
+            update_progress: 0,
             update_available: None,
+            update_info: None,
             update_release_url: None,
             update_status: String::new(),
 

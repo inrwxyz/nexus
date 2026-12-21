@@ -53,6 +53,7 @@ Section "${APPNAME} (Required)" SecMain
   nsExec::Exec 'taskkill /F /T /IM nexus.exe'
   nsExec::Exec 'taskkill /F /T /IM adb.exe'
   Sleep 800
+  Delete "$LOCALAPPDATA\Nexus\brightness_mode.txt"
 
   SetOutPath "$INSTDIR"
   File "..\src-tauri\target\release\nexus.exe"
@@ -97,5 +98,6 @@ Section "Uninstall"
   Delete "$INSTDIR\vocab.json"
   Delete "$INSTDIR\aliases.json"
   Delete "$INSTDIR\uninstall.exe"
+  Delete "$LOCALAPPDATA\Nexus\brightness_mode.txt"
   RMDir /r "$INSTDIR"
 SectionEnd

@@ -15,9 +15,10 @@ use windows_sys::Win32::System::Registry::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW};
 
 use crate::safety::url_allowed;
-use crate::trackpad::press_combo;
 use crate::wake_word::{norm, score};
 use crate::window_mgr::{list_windows, Win};
+
+pub use crate::browser_tabs::{classify_tab_action, execute_tab_action, BrowserTabAction};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum BrowserKind {
@@ -39,25 +40,6 @@ pub struct BrowserProfile {
     pub shortcut_name: String,
     pub gaia_name: String,
     pub is_first: bool,
-}
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum BrowserTabAction {
-    NewTab,
-    CloseTab,
-    ReopenTab,
-    NextTab,
-    PrevTab,
-    Back,
-    Forward,
-    Refresh,
-    SwitchNth(usize),
-    SwitchLast,
-    CloseNth(usize),
-    CloseNthFromEnd(usize),
-    CloseFromStart(usize),
-    CloseFromEnd(usize),
-    CloseCurrentCount(usize),
 }
 
 struct BrowserSpec {
@@ -794,11 +776,11 @@ fn focus_running_browser(target: Option<BrowserKind>) -> bool {
     false
 }
 
-fn spawn_browser_process(
+fn spawn_browser_urls(
     kind: BrowserKind,
     exe: &Path,
     profile_arg: Option<&str>,
-    url: Option<&str>,
+    urls: &[String],
     incognito: bool,
 ) -> bool {
     let mut cmd = Command::new(exe);
@@ -812,7 +794,7 @@ fn spawn_browser_process(
     if incognito {
         cmd.arg(kind.spec().incognito_arg);
     }
-    if let Some(target_url) = url {
+    for target_url in urls {
         if !url_allowed(target_url) {
             return false;
         }
@@ -833,12 +815,25 @@ pub fn launch_browser_with_profile(
     url: Option<&str>,
     incognito: bool,
 ) -> bool {
+    let owned: Vec<String> = url.map(|u| vec![u.to_string()]).unwrap_or_default();
+    launch_browser_with_urls(kind, profile_query, &owned, incognito)
+}
+
+fn launch_browser_with_urls(
+    kind: BrowserKind,
+    profile_query: Option<&str>,
+    urls: &[String],
+    incognito: bool,
+) -> bool {
     let Some(exe) = resolve_browser_exe(kind) else {
-        if let Some(target_url) = url {
-            if url_allowed(target_url) {
-                let _ = Command::new("explorer.exe").arg(target_url).spawn();
-                return true;
+        if !urls.is_empty() {
+            let mut ok = false;
+            for u in urls {
+                if url_allowed(u) && Command::new("explorer.exe").arg(u).spawn().is_ok() {
+                    ok = true;
+                }
             }
+            return ok;
         }
         return false;
     };
@@ -852,24 +847,23 @@ pub fn launch_browser_with_profile(
         profiles.first().map(|p| p.id.clone())
     };
 
-    if let Some(ref p) = chosen_profile {
-        println!(
-            "🌐 Browser: {} | profile: {} | url: {}",
-            kind.id(),
-            p,
-            url.unwrap_or("(open window)")
-        );
+    let summary = if urls.is_empty() {
+        "(open window)".to_string()
     } else {
-        println!("🌐 Browser: {} | url: {}", kind.id(), url.unwrap_or("(open window)"));
+        urls.join(", ")
+    };
+    if let Some(ref p) = chosen_profile {
+        println!("🌐 Browser: {} | profile: {} | urls: {}", kind.id(), p, summary);
+    } else {
+        println!("🌐 Browser: {} | urls: {}", kind.id(), summary);
     }
 
-    spawn_browser_process(kind, &exe, chosen_profile.as_deref(), url, incognito)
+    spawn_browser_urls(kind, &exe, chosen_profile.as_deref(), urls, incognito)
 }
 
-/// Opens a URL in the requested browser (`service`), active browser, or default system browser
-/// (skipping startup profile pickers by selecting the first profile when no profile is specified).
-pub fn open_url_with_profile(service: &str, profile: Option<&str>, url: &str) -> bool {
-    if !url_allowed(url) {
+/// Opens one or more URLs as tabs inside ONE browser window (zero race-spawned duplicate windows).
+pub fn open_urls_with_profile(service: &str, profile: Option<&str>, urls: &[String]) -> bool {
+    if urls.is_empty() || urls.iter().any(|u| !url_allowed(u)) {
         return false;
     }
 
@@ -878,40 +872,49 @@ pub fn open_url_with_profile(service: &str, profile: Option<&str>, url: &str) ->
             .or_else(|| active_foreground_content_browser().map(|(k, _)| k))
             .or_else(default_system_browser)
             .unwrap_or(BrowserKind::Chrome);
-        return launch_browser_with_profile(kind, Some(prof_q), Some(url), false);
+        return launch_browser_with_urls(kind, Some(prof_q), urls, false);
     }
 
     if service == "active_browser" {
         if let Some((fg_kind, full_path)) = active_foreground_content_browser() {
-            return spawn_browser_process(fg_kind, Path::new(&full_path), None, Some(url), false);
+            return spawn_browser_urls(fg_kind, Path::new(&full_path), None, urls, false);
         }
         if let Some((stem, full_path)) = crate::app_launcher::find_running_browser_exe(None) {
             if let Some(k) = BrowserKind::from_service(&stem) {
-                return spawn_browser_process(k, Path::new(&full_path), None, Some(url), false);
+                return spawn_browser_urls(k, Path::new(&full_path), None, urls, false);
             }
         }
     }
 
     if service == "google" {
         if let Some((fg_kind, full_path)) = active_foreground_content_browser() {
-            return spawn_browser_process(fg_kind, Path::new(&full_path), None, Some(url), false);
+            return spawn_browser_urls(fg_kind, Path::new(&full_path), None, urls, false);
         }
         if let Some(def_kind) = default_system_browser() {
-            return launch_browser_with_profile(def_kind, None, Some(url), false);
+            return launch_browser_with_urls(def_kind, None, urls, false);
         }
-        return Command::new("explorer.exe").arg(url).spawn().is_ok();
+        return urls
+            .iter()
+            .all(|u| Command::new("explorer.exe").arg(u).spawn().is_ok());
     }
 
     if let Some(kind) = BrowserKind::from_service(service) {
         if let Some((fg_kind, full_path)) = active_foreground_content_browser() {
             if fg_kind == kind {
-                return spawn_browser_process(kind, Path::new(&full_path), None, Some(url), false);
+                return spawn_browser_urls(kind, Path::new(&full_path), None, urls, false);
             }
         }
-        return launch_browser_with_profile(kind, None, Some(url), false);
+        return launch_browser_with_urls(kind, None, urls, false);
     }
 
-    Command::new("explorer.exe").arg(url).spawn().is_ok()
+    urls.iter()
+        .all(|u| Command::new("explorer.exe").arg(u).spawn().is_ok())
+}
+
+/// Opens a URL in the requested browser (`service`), active browser, or default system browser
+/// (skipping startup profile pickers by selecting the first profile when no profile is specified).
+pub fn open_url_with_profile(service: &str, profile: Option<&str>, url: &str) -> bool {
+    open_urls_with_profile(service, profile, &[url.to_string()])
 }
 
 pub fn parse_browser_mention(norm_text: &str) -> Option<(BrowserKind, usize, usize)> {
@@ -1013,255 +1016,6 @@ pub fn try_handle_browser_command(lnorm: &str) -> Option<bool> {
     None
 }
 
-fn parse_tab_number(w: &str) -> Option<usize> {
-    match w {
-        "one" | "first" | "1st" | "1" | "ek" => Some(1),
-        "two" | "second" | "2nd" | "2" | "tow" | "dui" | "do" => Some(2),
-        "three" | "third" | "3rd" | "3" | "tin" | "teen" => Some(3),
-        "four" | "fourth" | "4th" | "4" | "char" => Some(4),
-        "five" | "fifth" | "5th" | "5" | "panch" | "paanch" => Some(5),
-        "six" | "sixth" | "6th" | "6" | "chhoy" | "chhe" => Some(6),
-        "seven" | "seventh" | "7th" | "7" | "sat" | "saat" => Some(7),
-        "eight" | "eighth" | "8th" | "8" | "aat" | "aath" => Some(8),
-        "nine" | "ninth" | "9th" | "9" | "noy" | "nau" => Some(9),
-        "ten" | "tenth" | "10th" | "10" | "dosh" | "das" => Some(10),
-        "eleven" | "eleventh" | "11th" | "11" => Some(11),
-        "twelve" | "twelfth" | "12th" | "12" => Some(12),
-        _ => w.parse::<usize>().ok().filter(|&n| n >= 1).map(|n| n.min(12)),
-    }
-}
-
-fn is_ordinal_token(w: &str) -> bool {
-    matches!(
-        w,
-        "first" | "1st" | "second" | "2nd" | "third" | "3rd" | "fourth" | "4th" | "fifth" | "5th"
-            | "sixth" | "6th" | "seventh" | "7th" | "eighth" | "8th" | "ninth" | "9th" | "tenth"
-            | "10th" | "eleventh" | "11th" | "twelfth" | "12th"
-    )
-}
-
-pub fn classify_tab_action(lnorm: &str) -> Option<BrowserTabAction> {
-    let t = norm(lnorm);
-    match t.as_str() {
-        "new tab" | "open new tab" | "open a new tab" => return Some(BrowserTabAction::NewTab),
-        "close tab" | "close this tab" | "close current tab" | "tab close" | "tab band karo" => {
-            return Some(BrowserTabAction::CloseTab);
-        }
-        "reopen tab" | "reopen closed tab" | "restore tab" | "restore closed tab" => {
-            return Some(BrowserTabAction::ReopenTab);
-        }
-        "next tab" | "switch tab" | "switch to next tab" | "agla tab" => {
-            return Some(BrowserTabAction::NextTab);
-        }
-        "previous tab" | "prev tab" | "switch to previous tab" | "pichla tab" => {
-            return Some(BrowserTabAction::PrevTab);
-        }
-        "last tab" | "go to last tab" | "switch to last tab" | "open last tab" => {
-            return Some(BrowserTabAction::SwitchLast);
-        }
-        "go back" | "browser back" | "previous page" | "back page" => {
-            return Some(BrowserTabAction::Back);
-        }
-        "go forward" | "browser forward" | "next page" | "forward page" => {
-            return Some(BrowserTabAction::Forward);
-        }
-        "refresh" | "reload" | "refresh page" | "reload page" | "refresh browser" => {
-            return Some(BrowserTabAction::Refresh);
-        }
-        _ => {}
-    }
-
-    let words: Vec<&str> = t.split_whitespace().collect();
-    if words.is_empty() {
-        return None;
-    }
-    let has_tab = words.iter().any(|w| *w == "tab" || *w == "tabs");
-    let has_close = words.iter().any(|w| {
-        matches!(
-            *w,
-            "close" | "band" | "bondho" | "kete" | "cut" | "kato"
-        )
-    });
-
-    // Reject arbitrary app-close / video-pick strings unless "tab"/"tabs" or strict positional shorthand.
-    if !has_tab {
-        let disallowed = words.iter().any(|w| {
-            matches!(
-                *w,
-                "youtube" | "spotify" | "chrome" | "edge" | "firefox" | "brave" | "discord"
-                    | "video" | "vedio" | "song" | "music" | "window" | "app" | "monitor"
-            )
-        });
-        if disallowed || !has_close {
-            return None;
-        }
-        let is_pos_shorthand = words.iter().any(|w| {
-            matches!(
-                *w,
-                "first" | "1st" | "second" | "2nd" | "third" | "3rd" | "fourth" | "4th"
-                    | "fifth" | "5th" | "last" | "one"
-            )
-        });
-        if !is_pos_shorthand {
-            return None;
-        }
-    }
-
-    // Collect numbers, preserving context of "first", "last", "from last" / "to last".
-    let has_last = words.contains(&"last");
-    let has_from_last = t.contains("from last")
-        || t.contains("to last")
-        || t.contains("last theke")
-        || t.contains("last se")
-        || words.windows(2).any(|w| is_ordinal_token(w[0]) && w[1] == "last");
-    let first_idx = words.iter().position(|w| *w == "first" || *w == "1st");
-    let last_idx = words.iter().position(|w| *w == "last");
-
-    // Extract numbers with index; allow "first one"/"last one" to treat "one" as count 1 unless another number follows.
-    let nums: Vec<(usize, usize)> = words
-        .iter()
-        .enumerate()
-        .filter_map(|(i, w)| {
-            if *w == "to" && i > 0 && matches!(words[i - 1], "first" | "last" | "close") {
-                return None;
-            }
-            parse_tab_number(w).map(|n| (i, n))
-        })
-        .collect();
-
-    if has_close {
-        if has_from_last {
-            if let Some((_, n)) = nums.first() {
-                return Some(BrowserTabAction::CloseNthFromEnd(*n));
-            }
-            return Some(BrowserTabAction::CloseFromEnd(1));
-        }
-
-        if has_last {
-            let count_after_last = last_idx.and_then(|li| {
-                nums.iter()
-                    .find(|(idx, _)| *idx > li)
-                    .map(|(_, n)| *n)
-            });
-            return Some(BrowserTabAction::CloseFromEnd(count_after_last.unwrap_or(1)));
-        }
-
-        if let Some(fi) = first_idx {
-            // e.g. "close first two tabs" -> count 2; "close first one" / "close first tab" -> CloseNth(1)
-            let count_after_first = nums.iter().find(|(idx, _)| *idx > fi).map(|(_, n)| *n);
-            return match count_after_first {
-                Some(n) if n >= 2 => Some(BrowserTabAction::CloseFromStart(n)),
-                _ => Some(BrowserTabAction::CloseNth(1)),
-            };
-        }
-
-        // e.g. "close second tab" (ordinal), "close tab 3", or "close 3 tabs" (cardinal count from active)
-        if let Some(&(idx, n)) = nums.first() {
-            let next_is_tabs = words.get(idx + 1).copied() == Some("tabs");
-            if next_is_tabs && !is_ordinal_token(words[idx]) && n >= 2 {
-                return Some(BrowserTabAction::CloseCurrentCount(n));
-            }
-            return Some(BrowserTabAction::CloseNth(n));
-        }
-
-        return Some(BrowserTabAction::CloseTab);
-    }
-
-    // Non-close tab switching: "first tab", "switch to tab 3", "open second tab", "last tab"
-    if has_last {
-        return Some(BrowserTabAction::SwitchLast);
-    }
-    if let Some((_, n)) = nums.first() {
-        return Some(BrowserTabAction::SwitchNth(*n));
-    }
-
-    None
-}
-
-fn focus_tab_index(n: usize) {
-    const VK_CONTROL: u8 = 0x11;
-    const VK_TAB: u8 = 0x09;
-    let clamped = n.clamp(1, 12);
-    if clamped <= 8 {
-        let vk = b'0' + (clamped as u8);
-        press_combo(&[VK_CONTROL, vk]);
-    } else {
-        press_combo(&[VK_CONTROL, b'8']);
-        for _ in 0..(clamped - 8) {
-            std::thread::sleep(std::time::Duration::from_millis(28));
-            press_combo(&[VK_CONTROL, VK_TAB]);
-        }
-    }
-}
-
-fn execute_tab_action(act: BrowserTabAction) -> bool {
-    if active_foreground_content_browser().is_none() && !focus_running_browser(None) {
-        if act == BrowserTabAction::NewTab {
-            let def = default_system_browser().unwrap_or(BrowserKind::Chrome);
-            return launch_browser_with_profile(def, None, None, false);
-        }
-        return false;
-    }
-
-    // Brief focus settle only when switching before Ctrl+W; press_combo uses Win32 keybd_event with zero loops.
-    const VK_SHIFT: u8 = 0x10;
-    const VK_CONTROL: u8 = 0x11;
-    const VK_MENU: u8 = 0x12; // Alt
-    const VK_TAB: u8 = 0x09;
-    const VK_LEFT: u8 = 0x25;
-    const VK_RIGHT: u8 = 0x27;
-
-    match act {
-        BrowserTabAction::NewTab => press_combo(&[VK_CONTROL, b'T']),
-        BrowserTabAction::CloseTab => press_combo(&[VK_CONTROL, b'W']),
-        BrowserTabAction::ReopenTab => press_combo(&[VK_CONTROL, VK_SHIFT, b'T']),
-        BrowserTabAction::NextTab => press_combo(&[VK_CONTROL, VK_TAB]),
-        BrowserTabAction::PrevTab => press_combo(&[VK_CONTROL, VK_SHIFT, VK_TAB]),
-        BrowserTabAction::Back => press_combo(&[VK_MENU, VK_LEFT]),
-        BrowserTabAction::Forward => press_combo(&[VK_MENU, VK_RIGHT]),
-        BrowserTabAction::Refresh => press_combo(&[VK_CONTROL, b'R']),
-        BrowserTabAction::SwitchNth(n) => focus_tab_index(n),
-        BrowserTabAction::SwitchLast => press_combo(&[VK_CONTROL, b'9']),
-        BrowserTabAction::CloseNth(n) => {
-            focus_tab_index(n);
-            std::thread::sleep(std::time::Duration::from_millis(55));
-            press_combo(&[VK_CONTROL, b'W']);
-        }
-        BrowserTabAction::CloseNthFromEnd(n) => {
-            press_combo(&[VK_CONTROL, b'9']);
-            for _ in 1..n.clamp(1, 12) {
-                std::thread::sleep(std::time::Duration::from_millis(30));
-                press_combo(&[VK_CONTROL, VK_SHIFT, VK_TAB]);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            press_combo(&[VK_CONTROL, b'W']);
-        }
-        BrowserTabAction::CloseFromStart(count) => {
-            for _ in 0..count.clamp(1, 12) {
-                press_combo(&[VK_CONTROL, b'1']);
-                std::thread::sleep(std::time::Duration::from_millis(50));
-                press_combo(&[VK_CONTROL, b'W']);
-                std::thread::sleep(std::time::Duration::from_millis(65));
-            }
-        }
-        BrowserTabAction::CloseFromEnd(count) => {
-            for _ in 0..count.clamp(1, 12) {
-                press_combo(&[VK_CONTROL, b'9']);
-                std::thread::sleep(std::time::Duration::from_millis(50));
-                press_combo(&[VK_CONTROL, b'W']);
-                std::thread::sleep(std::time::Duration::from_millis(65));
-            }
-        }
-        BrowserTabAction::CloseCurrentCount(count) => {
-            for _ in 0..count.clamp(1, 12) {
-                press_combo(&[VK_CONTROL, b'W']);
-                std::thread::sleep(std::time::Duration::from_millis(60));
-            }
-        }
-    }
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1346,36 +1100,5 @@ Default=1
             resolve_profile(&profiles, "default").map(|p| p.name.as_str()),
             Some("default")
         );
-    }
-
-    #[test]
-    fn classifies_explicit_tab_actions_without_stealing_media_next_or_prev() {
-        assert_eq!(classify_tab_action("new tab"), Some(BrowserTabAction::NewTab));
-        assert_eq!(classify_tab_action("close tab"), Some(BrowserTabAction::CloseTab));
-        assert_eq!(classify_tab_action("next tab"), Some(BrowserTabAction::NextTab));
-        assert_eq!(classify_tab_action("previous tab"), Some(BrowserTabAction::PrevTab));
-        assert_eq!(classify_tab_action("go back"), Some(BrowserTabAction::Back));
-        assert_eq!(classify_tab_action("refresh page"), Some(BrowserTabAction::Refresh));
-        assert_eq!(classify_tab_action("next"), None);
-        assert_eq!(classify_tab_action("previous"), None);
-        assert_eq!(classify_tab_action("next song"), None);
-        assert_eq!(classify_tab_action("close chrome"), None);
-        assert_eq!(classify_tab_action("play first one"), None);
-
-        // Positional, numbered & count-based tab controls
-        assert_eq!(classify_tab_action("close first tab"), Some(BrowserTabAction::CloseNth(1)));
-        assert_eq!(classify_tab_action("close first one"), Some(BrowserTabAction::CloseNth(1)));
-        assert_eq!(classify_tab_action("close second tab"), Some(BrowserTabAction::CloseNth(2)));
-        assert_eq!(classify_tab_action("close tab 3"), Some(BrowserTabAction::CloseNth(3)));
-        assert_eq!(classify_tab_action("close first two tab"), Some(BrowserTabAction::CloseFromStart(2)));
-        assert_eq!(classify_tab_action("close first three tabs"), Some(BrowserTabAction::CloseFromStart(3)));
-        assert_eq!(classify_tab_action("close last tab"), Some(BrowserTabAction::CloseFromEnd(1)));
-        assert_eq!(classify_tab_action("close last one"), Some(BrowserTabAction::CloseFromEnd(1)));
-        assert_eq!(classify_tab_action("close last four tab"), Some(BrowserTabAction::CloseFromEnd(4)));
-        assert_eq!(classify_tab_action("close second last tab"), Some(BrowserTabAction::CloseNthFromEnd(2)));
-        assert_eq!(classify_tab_action("close 3rd from last tab"), Some(BrowserTabAction::CloseNthFromEnd(3)));
-        assert_eq!(classify_tab_action("close 2 tabs"), Some(BrowserTabAction::CloseCurrentCount(2)));
-        assert_eq!(classify_tab_action("switch to second tab"), Some(BrowserTabAction::SwitchNth(2)));
-        assert_eq!(classify_tab_action("last tab"), Some(BrowserTabAction::SwitchLast));
     }
 }

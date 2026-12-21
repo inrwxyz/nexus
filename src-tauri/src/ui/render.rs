@@ -800,14 +800,24 @@ fn draw_about(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f3
     let tag = "Voice automation, Circle to Search, Phone Link & Screen Mirror";
     d2d.draw_text(tag, card.x + 56.0, card.y + 32.0, card.w - 196.0, 18.0, 11.5, t.text_dim, false, TextAlign::Left, true);
 
-    let upd_lbl = if st.update_checking {
-        "Checking…"
+    let has_installer = st
+        .update_info
+        .as_ref()
+        .and_then(|u| u.asset_url.as_ref())
+        .is_some();
+    let upd_lbl = if st.update_downloading {
+        format!("Downloading {}%", st.update_progress)
+    } else if st.update_checking {
+        "Checking…".to_string()
+    } else if st.update_available.is_some() && has_installer {
+        "Install update".to_string()
     } else if st.update_available.is_some() {
-        "Open release"
+        "Open release".to_string()
     } else {
-        "Check updates"
+        "Check updates".to_string()
     };
-    draw_button(d2d, st, Rect::new(card.x + card.w - 114.0, card.y + 18.5, 100.0, 25.0), upd_lbl, if st.update_available.is_some() { BtnStyle::Accent } else { BtnStyle::Neutral }, HitAction::CheckUpdates);
+    let btn_w = if st.update_downloading { 120.0 } else { 104.0 };
+    draw_button(d2d, st, Rect::new(card.x + card.w - (btn_w + 14.0), card.y + 18.5, btn_w, 25.0), &upd_lbl, if st.update_available.is_some() { BtnStyle::Accent } else { BtnStyle::Neutral }, HitAction::CheckUpdates);
     y += 72.0;
 
     if !st.update_status.is_empty() {

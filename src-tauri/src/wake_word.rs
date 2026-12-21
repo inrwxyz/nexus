@@ -133,6 +133,10 @@ fn active_wake_variants(chosen: &str) -> (&'static [&'static str], &'static [&'s
                 "ok jarvis",
                 "okay jarvis",
                 "hi jarvis",
+                "hai jarvis",
+                "he jarvis",
+                "a jarvis",
+                "o jarvis",
                 "hey jarvish",
                 "ok jarvish",
                 "hey jarves",
@@ -141,13 +145,27 @@ fn active_wake_variants(chosen: &str) -> (&'static [&'static str], &'static [&'s
                 "ok jervis",
                 "hey jarviz",
                 "ok jarviz",
+                "hey jar vis",
+                "ok jar vis",
+                "hey jar was",
                 "hey service",
+                "hai service",
+                "he service",
                 "ok service",
+                "hey job is",
+                "hey harvest",
                 "hey darvis",
                 "hey charvis",
+                "hey harvis",
+                "ok harvis",
+                "hey travis",
+                "ok travis",
                 "hey jharvis",
             ],
-            &["jarvis", "jarvish", "jarves", "jervis", "jarviz", "jharvis"],
+            &[
+                "jarvis", "jarvish", "jarves", "jervis", "jarviz", "jharvis", "jar vis",
+                "jar was", "darvis", "charvis", "harvis", "travis", "tarvis",
+            ],
             "jarvis",
         ),
         "nova" => (
@@ -272,17 +290,30 @@ pub fn extract_command_with_mode(
         }
     }
 
-    // 4. Tight fuzzy match ONLY with an explicit greeting prefix ("hey/ok/okay/hi <near-wake>")
-    // so random everyday words or background noise ("jai hok", etc.) never trigger false commands.
+    // 4. Fuzzy match on initial 1 or 2 words (restores v2.0.7 responsiveness while keeping
+    // strict prefix mode active whenever external speakers are playing audio).
     if !matched && !strict_prefix_only {
         let words: Vec<&str> = norm_text.split_whitespace().collect();
-        if words.len() >= 2
-            && matches!(words[0], "hey" | "ok" | "okay" | "hi")
-            && words[1].len() >= 4
-            && strsim::jaro_winkler(words[1], primary_key) >= 0.84
-        {
-            matched = true;
-            norm_text = words[2..].join(" ");
+        if !words.is_empty() && primary_key.len() >= 4 {
+            let sc0 = if words[0].len() >= 4 {
+                strsim::jaro_winkler(words[0], primary_key)
+            } else {
+                0.0
+            };
+            if sc0 >= 0.78 {
+                matched = true;
+                norm_text = words[1..].join(" ");
+            } else if words.len() >= 2 && words[1].len() >= 4 {
+                let prefix_greet = matches!(words[0], "hey" | "ok" | "okay" | "hi" | "a" | "o" | "he");
+                let sc1 = strsim::jaro_winkler(words[1], primary_key);
+                let w2 = format!("{} {}", words[0], words[1]);
+                let target2 = format!("hey {}", primary_key);
+                let sc2 = strsim::jaro_winkler(&w2, &target2);
+                if (prefix_greet && sc1 >= 0.78) || sc2 >= 0.80 {
+                    matched = true;
+                    norm_text = words[2..].join(" ");
+                }
+            }
         }
     }
 

@@ -308,6 +308,24 @@ pub fn parse_full_search_intent_with_state(
         || contains_word_phrase(&norm_text, "active browser")
         || contains_word_phrase(&norm_text, "browser");
 
+    let explicit_on_media = contains_word_phrase(&norm_text, "on youtube")
+        || contains_word_phrase(&norm_text, "in youtube")
+        || contains_word_phrase(&norm_text, "on spotify")
+        || contains_word_phrase(&norm_text, "in spotify");
+
+    // When a browser is explicitly named (e.g. "open chrome and search youtube"), keep the search
+    // inside that browser unless the user explicitly said "on youtube" / "on spotify".
+    if !explicit_on_media {
+        if let Some((kind, b_start, b_end)) = browser::parse_browser_mention(&norm_text) {
+            let (profile, query) = extract_browser_search(&norm_text, b_start, b_end);
+            return Some(SearchIntent {
+                service: kind.id().to_string(),
+                query,
+                profile,
+            });
+        }
+    }
+
     if norm_text.contains("spotify") {
         let clean = strip_phrases(
             &norm_text,

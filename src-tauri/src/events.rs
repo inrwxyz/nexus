@@ -21,7 +21,7 @@ pub enum UiEvent {
     MicMuteChanged(bool),
     CompanionPairingChanged,
     ScrcpyStopped,
-    UpdateAvailable(String),
+    UpdateAvailable(Box<crate::updater::UpdateCheck>),
     TriggerCircleSearch,
 }
 
@@ -82,8 +82,8 @@ pub fn emit_scrcpy_stopped() {
     push(UiEvent::ScrcpyStopped);
 }
 
-pub fn emit_update_available(version: String) {
-    push(UiEvent::UpdateAvailable(version));
+pub fn emit_update_available(info: crate::updater::UpdateCheck) {
+    push(UiEvent::UpdateAvailable(Box::new(info)));
 }
 
 pub fn request_show_settings() {

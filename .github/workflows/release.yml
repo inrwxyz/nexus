@@ -107,8 +107,10 @@ jobs:
           - Replaced Tauri v2 and WebView2 with a native Win32 + Direct2D/DirectWrite desktop UI (`Dark`, `Light`, `System` themes).
           - Ported the Circle to Search fullscreen overlay to Direct2D and fixed `rgb()`/`rgba()` background color parsing for in-place translation.
           - Added synced phone wallpaper preview in Phone Link, responsive live mic meter in Voice, and native Screen Mirror/QR controls.
-          - Switched Windows packaging to NSIS Modern UI 2 (`scripts/nexus.nsi`).
-          - Replaced `tauri-plugin-updater` and `tauri-plugin-single-instance` with a Win32 mutex, tray menu, and GitHub Releases version check.
+          - Switched Windows packaging to NSIS Modern UI 2 (`scripts/nexus.nsi`) with exclusive first-install brightness backend detection (`Wmi`, `Ddc`, `Gamma`).
+          - Added pure-Rust Windows UI Automation browser tab control (`browser_tabs.rs`) for named tabs, middle tab, numbered tabs, and reverse-order range closing, plus single-window multi-tab search batching (`browser_batch.rs`).
+          - Restored snappy wake word detection with a non-blocking wake STT worker (`NexusWakeStt`), tuned ambient noise gating, and speaker-bleed prefix guards.
+          - Implemented verified in-app auto-updates (GitHub Releases installer download with Windows CNG SHA-256 verification and automatic launch).
           - *Notice:* Voice speech-to-text uses Google's unofficial Chromium v2 speech endpoint (see README for privacy notice).
           '@
           $notes = $notes.Replace('__TAG__', $tag).Replace('__VER__', $ver)

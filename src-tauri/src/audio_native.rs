@@ -129,7 +129,8 @@ pub fn app(targets: &[&str], ch: Change) -> bool {
 }
 
 /// Returns `Some(effective_speaker_bleed)` (`0.0..=1.0`) when Windows default render output
-/// is unmuted external speakers actively emitting sound, or `None` for headphones/headsets/silence.
+/// is unmuted external speakers actively emitting audible sound, or `None` for headphones,
+/// headsets, unknown endpoints, or quiet output.
 /// Queried on demand with zero background threads or polling loops.
 pub fn screen_speaker_bleed() -> Option<f32> {
     unsafe {
@@ -140,7 +141,7 @@ pub fn screen_speaker_bleed() -> Option<f32> {
             }
             let meter: IAudioMeterInformation = dev.Activate(CLSCTX_ALL, None)?;
             let peak = meter.GetPeakValue()?;
-            if peak <= 0.005 {
+            if peak <= 0.02 {
                 return Ok(None);
             }
             let vol: IAudioEndpointVolume = dev.Activate(CLSCTX_ALL, None)?;
@@ -149,7 +150,7 @@ pub fn screen_speaker_bleed() -> Option<f32> {
             }
             let master = vol.GetMasterVolumeLevelScalar()?.clamp(0.0, 1.0);
             let bleed = (peak * master).clamp(0.0, 1.0);
-            if bleed > 0.005 {
+            if bleed > 0.015 {
                 Ok(Some(bleed))
             } else {
                 Ok(None)
@@ -161,10 +162,10 @@ pub fn screen_speaker_bleed() -> Option<f32> {
 
 unsafe fn endpoint_is_external_speaker(dev: &IMMDevice) -> bool {
     let Ok(props): windows::core::Result<IPropertyStore> = dev.OpenPropertyStore(STGM_READ) else {
-        return true;
+        return false;
     };
     let Ok(mut val) = props.GetValue(&PKEY_AudioEndpoint_FormFactor) else {
-        return true;
+        return false;
     };
     let form_factor = if val.Anonymous.Anonymous.vt == VT_UI4 {
         Some(val.Anonymous.Anonymous.Anonymous.ulVal)
@@ -172,8 +173,8 @@ unsafe fn endpoint_is_external_speaker(dev: &IMMDevice) -> bool {
         None
     };
     let _ = PropVariantClear(&mut val);
-    // Windows EndpointFormFactor: Headphones = 3, Microphone = 4, Headset = 5, Handset = 6
-    !matches!(form_factor, Some(3..=6))
+    // Windows EndpointFormFactor: Speakers = 1, Headphones = 3, Microphone = 4, Headset = 5, Handset = 6
+    !matches!(form_factor, None | Some(3..=6))
 }
 
 /// (exe name, volume 0..1, muted) for every active session on the default device.

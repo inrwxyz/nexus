@@ -6,7 +6,9 @@ use cpal::FromSample;
 
 use std::collections::VecDeque;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use std::sync::mpsc::{self, Receiver, SyncSender};
 
 use std::sync::{Arc, Mutex};
 
@@ -56,38 +58,53 @@ pub struct NoiseTracker {
 
 impl NoiseTracker {
     pub fn new(base_threshold: f32) -> Self {
-        let base = base_threshold.clamp(0.005, 0.032);
+        let base = base_threshold.clamp(0.008, 0.026);
         Self {
             base_threshold: base,
-            ambient_floor: base / 1.45,
+            ambient_floor: base / 1.85,
         }
     }
 
     pub fn observe_idle(&mut self, rms: f32) {
         if rms <= self.trigger_threshold() {
             // Asymmetric EMA: fast drop when quiet, gentle rise on steady background noise.
-            let alpha = if rms < self.ambient_floor { 0.16 } else { 0.06 };
+            let alpha = if rms < self.ambient_floor { 0.16 } else { 0.05 };
             self.ambient_floor = self.ambient_floor * (1.0 - alpha) + rms * alpha;
         }
     }
 
-    /// Raises the floor cleanly after a sustained background-noise false trigger.
+    /// Gently nudges the floor upward after a brief noise spike without ever making the mic deaf.
     pub fn observe_false_trigger(&mut self, level_rms: f32) {
-        let clamped = level_rms.clamp(0.0, 0.025);
+        let clamped = level_rms.clamp(0.0, 0.015);
         if clamped > self.ambient_floor {
-            self.ambient_floor = self.ambient_floor * 0.65 + clamped * 0.35;
+            self.ambient_floor = self.ambient_floor * 0.80 + clamped * 0.20;
         }
     }
 
     pub fn trigger_threshold(&self) -> f32 {
         self.base_threshold
-            .max(self.ambient_floor * 1.45)
-            .clamp(0.005, 0.032)
+            .max(self.ambient_floor * 1.85)
+            .clamp(0.008, 0.026)
     }
 
     pub fn sustain_threshold(&self) -> f32 {
-        (self.trigger_threshold() * 0.72).max(self.ambient_floor * 1.15)
+        (self.trigger_threshold() * 0.78).max(self.ambient_floor * 1.35)
     }
+}
+
+struct WakeSttJob {
+    gen: u64,
+    audio: Vec<f32>,
+    speaker_bleed_active: bool,
+    audio_secs: f32,
+}
+
+struct WakeSttResult {
+    gen: u64,
+    res: Result<Vec<String>, String>,
+    speaker_bleed_active: bool,
+    audio_secs: f32,
+    took_secs: f32,
 }
 
 pub struct Voice {
@@ -104,6 +121,12 @@ pub struct Voice {
     pub threshold: f32,
 
     agent: ureq::Agent,
+
+    wake_stt_tx: SyncSender<WakeSttJob>,
+
+    wake_stt_rx: Receiver<WakeSttResult>,
+
+    wake_stt_gen: Arc<AtomicU64>,
 }
 
 fn build_stream<T>(
@@ -354,6 +377,39 @@ impl Voice {
             .map_err(|e| format!("could not start the mic stream: {e}"))?;
 
         let agent = ureq::builder().timeout(Duration::from_secs(5)).build();
+        let worker_agent = agent.clone();
+        let (wake_stt_tx, job_rx) = mpsc::sync_channel::<WakeSttJob>(2);
+        let (res_tx, wake_stt_rx) = mpsc::channel::<WakeSttResult>();
+        let wake_stt_gen = Arc::new(AtomicU64::new(0));
+        let worker_gen = wake_stt_gen.clone();
+
+        std::thread::Builder::new()
+            .name("NexusWakeStt".to_string())
+            .spawn(move || {
+                while let Ok(job) = job_rx.recv() {
+                    if job.gen != worker_gen.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    let t = Instant::now();
+                    let res = post_google(&worker_agent, &job.audio);
+                    if job.gen != worker_gen.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    if res_tx
+                        .send(WakeSttResult {
+                            gen: job.gen,
+                            res,
+                            speaker_bleed_active: job.speaker_bleed_active,
+                            audio_secs: job.audio_secs,
+                            took_secs: t.elapsed().as_secs_f32(),
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .map_err(|e| format!("could not start wake STT worker: {e}"))?;
 
         std::thread::sleep(Duration::from_millis(100));
 
@@ -371,6 +427,12 @@ impl Voice {
             threshold: 0.015,
 
             agent,
+
+            wake_stt_tx,
+
+            wake_stt_rx,
+
+            wake_stt_gen,
         })
     }
 
@@ -419,9 +481,9 @@ impl Voice {
 
         let ambient_floor = chunk_rms_list[idx.min(chunk_rms_list.len() - 1)];
 
-        // Dynamic multiplier: 1.6x for clean, confident speech detection without background false triggers
-
-        let calculated = (ambient_floor * 1.25).clamp(0.005, 0.018);
+        // Dynamic multiplier: 1.85x keeps steady Realtek/laptop idle noise from stalling the loop
+        // while staying well below normal spoken RMS.
+        let calculated = (ambient_floor * 1.85).clamp(0.008, 0.022);
 
         self.threshold = calculated;
 
@@ -431,9 +493,12 @@ impl Voice {
         );
     }
 
-    // Clear ring and active buffers to prevent stale sound from re-triggering speech
+    // Clear ring/active buffers and invalidate any in-flight wake STT results.
 
     pub fn reset_buffers(&self) {
+        self.wake_stt_gen.fetch_add(1, Ordering::AcqRel);
+        while self.wake_stt_rx.try_recv().is_ok() {}
+
         if let Ok(mut r) = self.ring_buf.lock() {
             r.clear();
         }
@@ -445,6 +510,27 @@ impl Voice {
         self.recording.store(false, Ordering::Relaxed);
     }
 
+    fn poll_wake_stt(&self) -> Result<Option<Heard>, String> {
+        let cur_gen = self.wake_stt_gen.load(Ordering::Acquire);
+        while let Ok(item) = self.wake_stt_rx.try_recv() {
+            if item.gen != cur_gen {
+                continue;
+            }
+            let alternatives = item.res?;
+            let text = alternatives.first().cloned().unwrap_or_default();
+            if !text.trim().is_empty() {
+                return Ok(Some(Heard {
+                    text,
+                    alternatives,
+                    audio_secs: item.audio_secs,
+                    took_secs: item.took_secs,
+                    speaker_bleed_active: item.speaker_bleed_active,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
     // Internal speech recorder: configurable silence cutoff and maximum recording time
 
     fn listen_internal(
@@ -454,8 +540,10 @@ impl Voice {
         max_secs: f32,
         min_audio_secs: f32,
         mut on_level: Option<&mut dyn FnMut(f32)>,
+        async_wake_stt: bool,
     ) -> Result<Option<Heard>, String> {
         let mut speech_started = false;
+        let mut hot_ticks = 0u8;
         let mut noise = NoiseTracker::new(self.threshold);
         let mut speaker_bleed_active = false;
 
@@ -471,6 +559,12 @@ impl Voice {
             if !is_listening_allowed() {
                 self.recording.store(false, Ordering::Relaxed);
                 return Ok(None);
+            }
+            if async_wake_stt {
+                if let Some(heard) = self.poll_wake_stt()? {
+                    self.recording.store(false, Ordering::Relaxed);
+                    return Ok(Some(heard));
+                }
             }
             std::thread::sleep(Duration::from_millis(10));
             if !is_listening_allowed() {
@@ -500,13 +594,20 @@ impl Voice {
             let mut eff_trigger = base_trigger;
             let mut eff_sustain = noise.sustain_threshold();
 
-            // Zero-loop speaker guard: queried on demand only when mic energy actually rises above ambient.
+            // Gentle speaker-bleed flag: only activates strict prefix matching on unmuted external speakers
+            // without ever raising the mic threshold high enough to block real speech.
+            let mut bleed_now = false;
             if (rms > base_trigger || speech_started) && on_level.is_none() {
                 if let Some(bleed) = crate::audio_native::screen_speaker_bleed() {
-                    speaker_bleed_active = true;
-                    eff_trigger = base_trigger.max((0.025 + bleed * 0.45).clamp(0.015, 0.22));
+                    bleed_now = true;
+                    eff_trigger = base_trigger.max((0.012 + bleed * 0.04).clamp(0.012, 0.028));
                     eff_sustain = eff_sustain.max(eff_trigger * 0.72);
                 }
+            }
+            if !speech_started {
+                speaker_bleed_active = bleed_now;
+            } else if bleed_now {
+                speaker_bleed_active = true;
             }
 
             if let Some(cb) = on_level.as_mut() {
@@ -525,8 +626,14 @@ impl Voice {
                     noise.observe_idle(rms);
                 }
                 if rms > eff_trigger {
-                    // Speech started!
-
+                    hot_ticks = hot_ticks.saturating_add(1);
+                } else {
+                    hot_ticks = 0;
+                    speaker_bleed_active = false;
+                }
+                // Require 2 consecutive 10ms ticks (20ms) above trigger so brief idle clicks never stall capture.
+                if hot_ticks >= 2 {
+                    hot_ticks = 0;
                     speech_started = true;
 
                     start_time = Instant::now();
@@ -550,8 +657,6 @@ impl Voice {
                     print!("🎙️  [Listening...] \r");
 
                     std::io::Write::flush(&mut std::io::stdout()).ok();
-                } else {
-                    speaker_bleed_active = false;
                 }
             } else {
                 if rms > eff_sustain {
@@ -584,16 +689,24 @@ impl Voice {
 
                     let peak = audio.iter().fold(0.0f32, |m, x| m.max(x.abs()));
 
-                    // Drop very short clicks, non-speech noise/hum, and sub-threshold bursts before STT.
-                    let looks_like_speech = crate::speech_filter::is_likely_human_speech(&audio, eff_trigger);
-                    if audio_secs < min_audio_secs
-                        || peak < eff_trigger * 0.55
-                        || !looks_like_speech
-                    {
-                        noise.observe_false_trigger(peak * 0.4);
+                    // Drop short clicks/low ambient bursts that would otherwise waste STT round-trips.
+                    if audio_secs < min_audio_secs || peak < eff_trigger * 1.45 {
+                        noise.observe_false_trigger(peak * 0.35);
                         speech_started = false;
                         speaker_bleed_active = false;
+                        continue;
+                    }
 
+                    if async_wake_stt {
+                        let gen = self.wake_stt_gen.load(Ordering::Acquire);
+                        let _ = self.wake_stt_tx.try_send(WakeSttJob {
+                            gen,
+                            audio,
+                            speaker_bleed_active,
+                            audio_secs,
+                        });
+                        speech_started = false;
+                        speaker_bleed_active = false;
                         continue;
                     }
 
@@ -626,15 +739,15 @@ impl Voice {
         }
     }
 
-    // Wake listener: responsive 360ms cutoff on standalone wake words, expanding smoothly up to
-    // 880ms silence / 18s when the user speaks long multi-command chains in one continuous turn.
+    // Wake listener: overlaps Google STT on a worker thread so there is zero deaf window
+    // between consecutive "Hey Jarvis" attempts, with snappy 220ms cutoff and short 2.6s cap.
     pub fn wait_for_wake_word(&self) -> Result<Option<Heard>, String> {
-        self.listen_internal(360, 880, 18.0, 0.16, None)
+        self.listen_internal(220, 220, 2.6, 0.14, None, true)
     }
 
-    // Command listener: 900ms breath tolerance and up to 18s so multi-app chains never cut short.
+    // Command listener: responsive 500ms initial pause cutoff, expanding to 850ms / 14s for long chains.
     pub fn wait_for_command(&self) -> Result<Option<Heard>, String> {
-        self.listen_internal(900, 950, 18.0, 0.20, None)
+        self.listen_internal(500, 850, 14.0, 0.18, None, false)
     }
 
     // Same as wait_for_command, but reports the live mic loudness (0..1) while the user speaks.
@@ -642,7 +755,7 @@ impl Voice {
         &self,
         mut on_level: impl FnMut(f32),
     ) -> Result<Option<Heard>, String> {
-        self.listen_internal(900, 950, 18.0, 0.20, Some(&mut on_level))
+        self.listen_internal(500, 850, 14.0, 0.18, Some(&mut on_level), false)
     }
 
     // Default utterance listener
@@ -690,25 +803,25 @@ mod tests {
 
     #[test]
     fn noise_tracker_adapts_above_steady_ambient_hum() {
-        let mut nt = NoiseTracker::new(0.005);
+        let mut nt = NoiseTracker::new(0.008);
         for _ in 0..80 {
-            nt.observe_idle(0.0049);
+            nt.observe_idle(0.0079);
         }
-        assert!(nt.trigger_threshold() > 0.0065);
-        assert!(nt.sustain_threshold() > 0.005);
+        assert!(nt.trigger_threshold() > 0.011);
+        assert!(nt.sustain_threshold() > 0.008);
 
-        nt.observe_false_trigger(0.009);
-        nt.observe_false_trigger(0.009);
-        assert!(nt.trigger_threshold() > 0.009);
+        nt.observe_false_trigger(0.014);
+        nt.observe_false_trigger(0.014);
+        assert!(nt.trigger_threshold() > 0.014);
     }
 
     #[test]
     fn noise_tracker_clamps_within_bounds() {
-        let mut nt = NoiseTracker::new(0.005);
+        let mut nt = NoiseTracker::new(0.008);
         for _ in 0..100 {
             nt.observe_idle(0.10);
         }
-        assert!(nt.trigger_threshold() <= 0.032);
-        assert!(nt.trigger_threshold() >= 0.005);
+        assert!(nt.trigger_threshold() <= 0.026);
+        assert!(nt.trigger_threshold() >= 0.008);
     }
 }
