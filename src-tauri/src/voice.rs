@@ -140,10 +140,15 @@ where
                     None
                 };
 
+                let mut sum_sq: f32 = 0.0;
+                let mut count: usize = 0;
+
                 for frame in data.chunks(ch) {
                     let sum: f32 = frame.iter().map(|&x| f32::from_sample_(x)).sum();
 
                     let s = sum / frame.len() as f32;
+                    sum_sq += s * s;
+                    count += 1;
 
                     ring.push_back(s);
 
@@ -154,6 +159,11 @@ where
                     if let Some(ref mut a) = act {
                         a.push(s);
                     }
+                }
+
+                if count > 0 {
+                    let rms = (sum_sq / count as f32).sqrt();
+                    crate::events::set_mic_level(rms);
                 }
             },
             |e| eprintln!("mic error: {e}"),

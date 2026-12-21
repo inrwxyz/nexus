@@ -138,10 +138,16 @@ impl Default for CompanionConfig {
     }
 }
 
+fn default_theme_mode() -> String {
+    "dark".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AuraSettings {
     pub wake_word: String,
+    #[serde(default = "default_theme_mode")]
+    pub theme_mode: String,
     #[serde(default = "default_true")]
     pub voice_animations: bool,
     #[serde(default = "default_true")]
@@ -208,6 +214,9 @@ impl AuraSettings {
             self.companion.sensitivity = default_sensitivity();
         }
         self.wake_word = crate::wake_word::canonical_wake_word(&self.wake_word).to_string();
+        if !matches!(self.theme_mode.as_str(), "dark" | "light" | "system") {
+            self.theme_mode = default_theme_mode();
+        }
         if !self.island_animations {
             self.show_on_island = false;
         }
@@ -226,6 +235,7 @@ impl Default for AuraSettings {
     fn default() -> Self {
         Self {
             wake_word: "nexus".to_string(),
+            theme_mode: default_theme_mode(),
             voice_animations: true,
             island_animations: true,
             show_on_island: false,

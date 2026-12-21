@@ -3,7 +3,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
-use tauri::AppHandle;
 
 use super::{
     browser, capture, crop_or_full, hide_and_destroy_overlay, url_encode_query, VisualSearchResult,
@@ -114,7 +113,6 @@ fn open_browser_and_paste_clipboard(
 }
 
 pub(crate) async fn run_lens_search_impl(
-    app: AppHandle,
     x: u32,
     y: u32,
     width: u32,
@@ -122,7 +120,7 @@ pub(crate) async fn run_lens_search_impl(
 ) -> Result<VisualSearchResult, String> {
     let (_, _, cw, ch, bgra) = crop_or_full(x, y, width, height)?;
 
-    let (clip_seq, bridge_path) = tauri::async_runtime::spawn_blocking(move || {
+    let (clip_seq, bridge_path) = crate::runtime::spawn_blocking(move || {
         let clip_seq = capture::copy_bgra_to_clipboard(cw, ch, &bgra);
         let bridge_path = if clip_seq.is_none() {
             let png = capture::encode_png(cw, ch, &bgra)?;
@@ -144,7 +142,7 @@ pub(crate) async fn run_lens_search_impl(
         .map(|d| d.as_millis())
         .unwrap_or(0);
 
-    hide_and_destroy_overlay(&app);
+    hide_and_destroy_overlay();
 
     let clip_ok = clip_seq.is_some();
     let msg = if clip_ok {
@@ -172,7 +170,6 @@ pub(crate) async fn run_lens_search_impl(
 }
 
 pub(crate) async fn google_translate_image_impl(
-    app: AppHandle,
     x: u32,
     y: u32,
     width: u32,
@@ -186,7 +183,7 @@ pub(crate) async fn google_translate_image_impl(
     };
     let (_, _, cw, ch, bgra) = crop_or_full(x, y, width, height)?;
 
-    let (clip_seq, png_path) = tauri::async_runtime::spawn_blocking(move || {
+    let (clip_seq, png_path) = crate::runtime::spawn_blocking(move || {
         let clip_seq = capture::copy_bgra_to_clipboard(cw, ch, &bgra);
         let path = if clip_seq.is_none() {
             let png = capture::encode_png(cw, ch, &bgra)?;
@@ -207,7 +204,7 @@ pub(crate) async fn google_translate_image_impl(
         "https://translate.google.com/?sl=auto&tl={}&op=images",
         url_encode_query(&tl)
     );
-    hide_and_destroy_overlay(&app);
+    hide_and_destroy_overlay();
     open_browser_and_paste_clipboard(&url, clip_seq, png_path.clone())?;
 
     Ok(VisualSearchResult {

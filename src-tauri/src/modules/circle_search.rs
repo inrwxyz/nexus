@@ -1,10 +1,5 @@
 // modules/circle_search.rs — Modular "Circle to Search" backend coordinator.
-// Architecture:
-//   - Sub-modules in cs/: capture.rs (BitBlt), ocr.rs (Windows.Media.Ocr),
-//     hotkey.rs (RegisterHotKey), trigger_pill.rs (0-MB native Win32 handle),
-//     browser.rs (Win32 ShellExecuteW launcher), shazam.rs (WASAPI loopback + Shazam).
-//   - Zero idle WebView2 RAM: circle-search-overlay window is created dynamically on trigger,
-//     completely .destroy()-ed on close, followed by Win32 K32EmptyWorkingSet trimming.
+// Pure Rust Win32 + Direct2D fullscreen overlay (zero WebView2 overhead).
 
 #[path = "cs/browser.rs"]
 mod browser;
@@ -18,6 +13,8 @@ mod lens;
 mod music;
 #[path = "cs/ocr.rs"]
 pub mod ocr;
+#[path = "cs/overlay_ui.rs"]
+mod overlay_ui;
 #[path = "cs/shazam.rs"]
 mod shazam;
 #[path = "cs/trigger_pill.rs"]
@@ -29,15 +26,13 @@ mod voice_cmd;
 
 use crate::settings::{unlock_boot, AuraSettings};
 use serde::Serialize;
-use shazam::MusicRecognitionResult;
-use translate::*;
 use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex, OnceLock,
 };
 use std::time::Duration;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use translate::*;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
@@ -48,11 +43,8 @@ use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 pub use voice_cmd::parse_voice_overlay_command;
 
-const OVERLAY_LABEL: &str = "circle-search-overlay";
-
 struct Runtime {
     frozen: Mutex<Option<capture::FrozenFrame>>,
-    app: Mutex<Option<AppHandle>>,
     settings: Mutex<AuraSettings>,
     overlay_spawning: AtomicBool,
 }
@@ -61,7 +53,6 @@ fn rt() -> &'static Runtime {
     static RT: OnceLock<Runtime> = OnceLock::new();
     RT.get_or_init(|| Runtime {
         frozen: Mutex::new(None),
-        app: Mutex::new(None),
         settings: Mutex::new(AuraSettings::default()),
         overlay_spawning: AtomicBool::new(false),
     })
@@ -78,17 +69,6 @@ pub struct CircleSearchStatus {
     pub default_action: String,
     pub target_lang: String,
     pub translate_mode: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct OverlayInitInfo {
-    pub width: u32,
-    pub height: u32,
-    pub scale: f64,
-    pub default_action: String,
-    pub target_lang: String,
-    pub translate_mode: String,
-    pub hotkey: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -137,9 +117,7 @@ pub struct TranslationResult {
 
 fn trigger_callback() -> Arc<dyn Fn() + Send + Sync> {
     Arc::new(|| {
-        if let Some(app) = rt().app.lock().unwrap().clone() {
-            spawn_circle_search_overlay(app);
-        }
+        spawn_circle_search_overlay();
     })
 }
 
@@ -147,9 +125,8 @@ fn is_active_now(s: &AuraSettings) -> bool {
     s.module_should_run_now("search")
 }
 
-/// Called once on app startup inside Tauri setup.
-pub fn init(app: AppHandle, initial_settings: &AuraSettings) {
-    *rt().app.lock().unwrap() = Some(app);
+/// Called once on app startup.
+pub fn init(initial_settings: &AuraSettings) {
     sync_with_settings(initial_settings, false);
 }
 
@@ -170,27 +147,23 @@ pub fn sync_with_settings(settings: &AuraSettings, user_interacted: bool) {
 
     if !active {
         music::destroy_music_pill();
-        if let Some(app) = rt().app.lock().unwrap().clone() {
-            if app.get_webview_window(OVERLAY_LABEL).is_some() {
-                hide_and_destroy_overlay(&app);
-            } else {
-                trim_working_set();
-            }
+        if overlay_ui::is_open() {
+            hide_and_destroy_overlay();
+        } else {
+            trim_working_set();
         }
     }
 }
 
-/// Immediately release working set memory pages back to Windows when idle.
 fn trim_working_set() {
     unsafe {
         let _ = K32EmptyWorkingSet(GetCurrentProcess());
     }
 }
 
-fn spawn_circle_search_overlay(app: AppHandle) {
-    if let Some(existing) = app.get_webview_window(OVERLAY_LABEL) {
-        let _ = existing.show();
-        let _ = existing.set_focus();
+fn spawn_circle_search_overlay() {
+    if overlay_ui::is_open() {
+        overlay_ui::focus_existing();
         return;
     }
     if rt()
@@ -201,7 +174,7 @@ fn spawn_circle_search_overlay(app: AppHandle) {
         return;
     }
 
-    // Wait briefly so the tiny on-screen trigger handle vanishes before BitBlt runs.
+    // Hide the tiny on-screen trigger handle briefly before BitBlt runs.
     trigger_pill::set_capture_hidden(true);
     std::thread::sleep(Duration::from_millis(25));
 
@@ -215,89 +188,48 @@ fn spawn_circle_search_overlay(app: AppHandle) {
         }
     };
 
-    let (lx, ly, lw, lh) = frame.logical_rect();
+    let ui_frame = capture::FrozenFrame {
+        width: frame.width,
+        height: frame.height,
+        monitor_left: frame.monitor_left,
+        monitor_top: frame.monitor_top,
+        scale: frame.scale,
+        bgra: frame.bgra.clone(),
+    };
     *rt().frozen.lock().unwrap() = Some(frame);
 
-    let builder = WebviewWindowBuilder::new(
-        &app,
-        OVERLAY_LABEL,
-        WebviewUrl::App("circle-search-overlay.html".into()),
-    )
-    .title("Nexus Circle to Search")
-    .decorations(false)
-    .resizable(false)
-    .shadow(false)
-    .skip_taskbar(true)
-    .always_on_top(true)
-    .visible(false)
-    .position(lx, ly)
-    .inner_size(lw, lh);
+    let s = rt().settings.lock().unwrap().clone();
+    let on_closed = Arc::new(|| {
+        *rt().frozen.lock().unwrap() = None;
+        rt().overlay_spawning.store(false, Ordering::SeqCst);
+        trigger_pill::set_capture_hidden(false);
+        trim_working_set();
+    });
 
-    match builder.build() {
-        Ok(win) => {
-            win.on_window_event(move |event| {
-                if matches!(event, tauri::WindowEvent::Destroyed) {
-                    *rt().frozen.lock().unwrap() = None;
-                    rt().overlay_spawning.store(false, Ordering::SeqCst);
-                    trigger_pill::set_capture_hidden(false);
-                    trim_working_set();
-                }
-            });
-
-            // Safety fallback if overlay_ready doesn't fire within 1500ms
-            let app_fallback = app.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(1500));
-                rt().overlay_spawning.store(false, Ordering::SeqCst);
-                if let Some(w) = app_fallback.get_webview_window(OVERLAY_LABEL) {
-                    if !w.is_visible().unwrap_or(true) {
-                        let _ = w.show();
-                        let _ = w.set_focus();
-                    }
-                }
-            });
-        }
-        Err(e) => {
-            eprintln!("Failed to create circle-search-overlay window: {e}");
-            *rt().frozen.lock().unwrap() = None;
-            trigger_pill::set_capture_hidden(false);
-            rt().overlay_spawning.store(false, Ordering::SeqCst);
-        }
-    }
+    overlay_ui::spawn_overlay(
+        ui_frame,
+        s.circle_search.default_action,
+        s.circle_search.target_lang,
+        s.circle_search.translate_mode,
+        on_closed,
+    );
+    rt().overlay_spawning.store(false, Ordering::SeqCst);
 }
 
-/// Hide immediately so the default browser pops into the foreground without obstruction,
-/// then asynchronously `.destroy()` the WebView2 window and trim idle RAM.
-pub(crate) fn hide_and_destroy_overlay(app: &AppHandle) {
+pub(crate) fn hide_and_destroy_overlay() {
+    overlay_ui::close_overlay();
     *rt().frozen.lock().unwrap() = None;
     rt().overlay_spawning.store(false, Ordering::SeqCst);
     trigger_pill::set_capture_hidden(false);
-
-    if let Some(w) = app.get_webview_window(OVERLAY_LABEL) {
-        let _ = w.set_always_on_top(false);
-        let _ = w.hide();
-    }
-
-    let app_c = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(15));
-        if let Some(w) = app_c.get_webview_window(OVERLAY_LABEL) {
-            let _ = w.destroy();
-        }
+    std::thread::spawn(|| {
         trim_working_set();
-        std::thread::sleep(Duration::from_millis(180));
+        std::thread::sleep(Duration::from_millis(120));
         trim_working_set();
     });
 }
 
-/// Returns whether the Circle to Search overlay window is currently open.
 pub fn is_overlay_open() -> bool {
-    rt().app
-        .lock()
-        .unwrap()
-        .as_ref()
-        .and_then(|app| app.get_webview_window(OVERLAY_LABEL))
-        .is_some()
+    overlay_ui::is_open()
 }
 
 pub(crate) fn url_encode_query(s: &str) -> String {
@@ -314,7 +246,12 @@ pub(crate) fn url_encode_query(s: &str) -> String {
     out
 }
 
-pub(crate) fn crop_or_full(x: u32, y: u32, width: u32, height: u32) -> Result<(u32, u32, u32, u32, Vec<u8>), String> {
+pub(crate) fn crop_or_full(
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+) -> Result<(u32, u32, u32, u32, Vec<u8>), String> {
     let g = rt().frozen.lock().unwrap();
     let frame = g
         .as_ref()
@@ -330,22 +267,7 @@ pub(crate) fn crop_or_full(x: u32, y: u32, width: u32, height: u32) -> Result<(u
     }
 }
 
-#[tauri::command]
-pub async fn google_translate_image(
-    app: AppHandle,
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-    target_lang: String,
-) -> Result<VisualSearchResult, String> {
-    lens::google_translate_image_impl(app, x, y, width, height, target_lang).await
-}
-
-// ─── Tauri Commands ───────────────────────────────────────────────────────────────────
-
-#[tauri::command]
-pub fn trigger_circle_search(app: AppHandle) -> Result<(), String> {
+pub fn trigger_circle_search() -> Result<(), String> {
     unlock_boot();
     {
         let s = rt().settings.lock().unwrap();
@@ -353,52 +275,10 @@ pub fn trigger_circle_search(app: AppHandle) -> Result<(), String> {
             return Err("Circle to Search module is currently turned off".to_string());
         }
     }
-    std::thread::spawn(move || spawn_circle_search_overlay(app));
+    std::thread::spawn(spawn_circle_search_overlay);
     Ok(())
 }
 
-#[tauri::command]
-pub fn overlay_ready(app: AppHandle) -> Result<OverlayInitInfo, String> {
-    rt().overlay_spawning.store(false, Ordering::SeqCst);
-    if let Some(w) = app.get_webview_window(OVERLAY_LABEL) {
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
-    let (width, height, scale) = {
-        let g = rt().frozen.lock().unwrap();
-        match g.as_ref() {
-            Some(f) => (f.width, f.height, f.scale),
-            None => return Err("No frozen capture buffer available".to_string()),
-        }
-    };
-    let s = rt().settings.lock().unwrap();
-    Ok(OverlayInitInfo {
-        width,
-        height,
-        scale,
-        default_action: s.circle_search.default_action.clone(),
-        target_lang: s.circle_search.target_lang.clone(),
-        translate_mode: s.circle_search.translate_mode.clone(),
-        hotkey: s.circle_search.hotkey.clone(),
-    })
-}
-
-#[tauri::command]
-pub fn get_frozen_frame() -> Result<tauri::ipc::Response, String> {
-    let g = rt().frozen.lock().unwrap();
-    let frame = g
-        .as_ref()
-        .ok_or_else(|| "No frozen frame captured".to_string())?;
-    Ok(tauri::ipc::Response::new(frame.to_bmp()))
-}
-
-#[tauri::command]
-pub fn close_circle_search_overlay(app: AppHandle) -> Result<(), String> {
-    hide_and_destroy_overlay(&app);
-    Ok(())
-}
-
-#[tauri::command]
 pub async fn process_circle_selection(
     x: u32,
     y: u32,
@@ -408,46 +288,30 @@ pub async fn process_circle_selection(
 ) -> Result<SelectionResult, String> {
     let (ox, oy, cw, ch, bgra) = crop_or_full(x, y, width, height)?;
     let mode_clone = mode.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        match ocr::extract_text_offline(cw, ch, &bgra, ox, oy) {
-            Ok(out) => SelectionResult {
-                width: cw,
-                height: ch,
-                mode: mode_clone,
-                text: out.text,
-                lines: out.lines,
-                line_count: out.line_count,
-                error: None,
-            },
-            Err(e) => SelectionResult {
-                width: cw,
-                height: ch,
-                mode: mode_clone,
-                text: String::new(),
-                lines: Vec::new(),
-                line_count: 0,
-                error: Some(e),
-            },
-        }
+    crate::runtime::spawn_blocking(move || match ocr::extract_text_offline(cw, ch, &bgra, ox, oy) {
+        Ok(out) => SelectionResult {
+            width: cw,
+            height: ch,
+            mode: mode_clone,
+            text: out.text,
+            lines: out.lines,
+            line_count: out.line_count,
+            error: None,
+        },
+        Err(e) => SelectionResult {
+            width: cw,
+            height: ch,
+            mode: mode_clone,
+            text: String::new(),
+            lines: Vec::new(),
+            line_count: 0,
+            error: Some(e),
+        },
     })
     .await
     .map_err(|e| format!("OCR worker error: {e}"))
 }
 
-#[tauri::command]
-pub async fn lens_visual_search(
-    app: AppHandle,
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-) -> Result<VisualSearchResult, String> {
-    lens::run_lens_search_impl(app, x, y, width, height).await
-}
-
-// Translation HTTP client & batch routines modularized in cs/translate.rs
-
-#[tauri::command]
 pub async fn translate_selection(
     x: u32,
     y: u32,
@@ -462,10 +326,11 @@ pub async fn translate_selection(
     };
 
     let (ox, oy, cw, ch, bgra) = crop_or_full(x, y, width, height)?;
-    let ocr_out =
-        tauri::async_runtime::spawn_blocking(move || ocr::extract_text_offline(cw, ch, &bgra, ox, oy))
-            .await
-            .map_err(|e| format!("OCR worker error: {e}"))??;
+    let ocr_out = crate::runtime::spawn_blocking(move || {
+        ocr::extract_text_offline(cw, ch, &bgra, ox, oy)
+    })
+    .await
+    .map_err(|e| format!("OCR worker error: {e}"))??;
 
     let src_text = ocr_out.text.trim().to_string();
     if src_text.is_empty() || ocr_out.line_boxes.is_empty() {
@@ -492,7 +357,6 @@ pub async fn translate_selection(
         active_boxes = ocr_out.line_boxes.iter().collect();
     }
 
-    // Normalize line breaks inside single OCR lines so chunk splitting on '\n' stays exact.
     let mut unique_texts: Vec<String> = Vec::new();
     let mut index_map: HashMap<String, usize> = HashMap::new();
     let mut line_indices: Vec<usize> = Vec::with_capacity(active_boxes.len());
@@ -563,12 +427,20 @@ pub async fn translate_selection(
 
     let changed_count = raw_lines
         .iter()
-        .filter(|l| !l.translated_text.trim().eq_ignore_ascii_case(l.source_text.trim()))
+        .filter(|l| {
+            !l.translated_text
+                .trim()
+                .eq_ignore_ascii_case(l.source_text.trim())
+        })
         .count();
     let lines: Vec<TranslatedLine> = if changed_count > 0 {
         raw_lines
             .into_iter()
-            .filter(|l| !l.translated_text.trim().eq_ignore_ascii_case(l.source_text.trim()))
+            .filter(|l| {
+                !l.translated_text
+                    .trim()
+                    .eq_ignore_ascii_case(l.source_text.trim())
+            })
             .collect()
     } else {
         raw_lines
@@ -592,7 +464,6 @@ pub async fn translate_selection(
     })
 }
 
-/// Opens the Circle to Search overlay on screen in response to a voice command.
 pub fn open_overlay_from_voice() -> Result<(), String> {
     unlock_boot();
     {
@@ -601,27 +472,15 @@ pub fn open_overlay_from_voice() -> Result<(), String> {
             return Err("Circle to Search module is currently turned off in Settings".to_string());
         }
     }
-    let app = rt()
-        .app
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or_else(|| "Circle to Search app handle is not initialized yet".to_string())?;
-    std::thread::spawn(move || spawn_circle_search_overlay(app));
+    std::thread::spawn(spawn_circle_search_overlay);
     Ok(())
 }
 
-/// Closes and destroys the active Circle to Search overlay from a voice command.
 pub fn close_overlay_from_voice() -> bool {
-    let Some(app) = rt().app.lock().unwrap().clone() else {
-        return false;
-    };
-    hide_and_destroy_overlay(&app);
+    hide_and_destroy_overlay();
     true
 }
 
-/// Voice entrypoint called from `execute_single_command`. Returns `Ok(true)` if handled cleanly,
-/// `Ok(false)` if this utterance isn't a Circle to Search command, or `Err` if blocked/unavailable.
 pub fn handle_voice_command(lnorm: &str) -> Result<bool, String> {
     let Some(turn_on) = parse_voice_overlay_command(lnorm, is_overlay_open()) else {
         return Ok(false);
@@ -637,12 +496,6 @@ pub fn handle_voice_command(lnorm: &str) -> Result<bool, String> {
     }
 }
 
-#[tauri::command]
-pub async fn recognize_desktop_music(app: AppHandle) -> Result<MusicRecognitionResult, String> {
-    music::recognize_desktop_music_impl(app).await
-}
-
-#[tauri::command]
 pub fn copy_circle_text(text: String) -> bool {
     let utf16: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let bytes = utf16.len() * 2;
@@ -665,18 +518,19 @@ pub fn copy_circle_text(text: String) -> bool {
     false
 }
 
-#[tauri::command]
-pub fn search_circle_text(app: AppHandle, query: String) -> Result<(), String> {
+pub fn search_circle_text(query: String) -> Result<(), String> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
         return Err("Empty query".to_string());
     }
-    let url = format!("https://www.google.com/search?q={}", url_encode_query(trimmed));
-    hide_and_destroy_overlay(&app);
+    let url = format!(
+        "https://www.google.com/search?q={}",
+        url_encode_query(trimmed)
+    );
+    hide_and_destroy_overlay();
     browser::open_url(&url)
 }
 
-#[tauri::command]
 pub fn get_circle_search_status() -> CircleSearchStatus {
     let s = rt().settings.lock().unwrap().clone();
     let hk = hotkey::current_status();

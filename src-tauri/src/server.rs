@@ -1,6 +1,5 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -13,8 +12,6 @@ fn get_allowed_origin(request: &str) -> Option<&'static str> {
             let val = line[7..].trim();
             if val.starts_with("http://127.0.0.1:41780")
                 || val.starts_with("http://localhost:41780")
-                || val.starts_with("tauri://")
-                || val.starts_with("https://tauri.localhost")
             {
                 return Some("http://127.0.0.1:41780");
             }
@@ -35,20 +32,6 @@ fn max_req_bytes_for_head(head_str: &str) -> usize {
         WALLPAPER_MAX_REQ_BYTES
     } else {
         DEFAULT_MAX_REQ_BYTES
-    }
-}
-
-fn content_type_for_path(rel_path: &str) -> &'static str {
-    if rel_path.ends_with(".css") {
-        "text/css; charset=utf-8"
-    } else if rel_path.ends_with(".js") || rel_path.ends_with(".mjs") {
-        "application/javascript; charset=utf-8"
-    } else if rel_path.ends_with(".svg") {
-        "image/svg+xml"
-    } else if rel_path.ends_with(".png") {
-        "image/png"
-    } else {
-        "text/html; charset=utf-8"
     }
 }
 
@@ -215,42 +198,9 @@ pub fn start_server(settings_state: Arc<Mutex<AuraSettings>>) {
                                 .write_all(b"HTTP/1.1 404 NOT FOUND\r\n\r\nLens Bridge Missing");
                         }
                     } else {
-                        let req_path = head_str
-                            .lines()
-                            .next()
-                            .and_then(|l| l.split_whitespace().nth(1))
-                            .unwrap_or("/")
-                            .split('?')
-                            .next()
-                            .unwrap_or("/")
-                            .trim_start_matches('/');
-                        let rel = if req_path.is_empty() { "settings.html" } else { req_path };
-                        if rel.contains("..") {
-                            let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\nInvalid path");
-                            return;
-                        }
-                        let content_type = content_type_for_path(rel);
-
-                        let mut path = PathBuf::from("ui").join(rel);
-                        if !path.exists() {
-                            if let Ok(mut exe) = std::env::current_exe() {
-                                exe.pop();
-                                path = exe.join("ui").join(rel);
-                            }
-                        }
-
-                        if let Ok(content) = std::fs::read(&path) {
-                            let response = format!(
-                                "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\n\r\n",
-                                content_type,
-                                content.len()
-                            );
-                            let _ = stream.write_all(response.as_bytes());
-                            let _ = stream.write_all(&content);
-                        } else {
-                            let _ =
-                                stream.write_all(b"HTTP/1.1 404 NOT FOUND\r\n\r\nFile Not Found");
-                        }
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found",
+                        );
                     }
                 });
         }

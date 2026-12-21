@@ -13,7 +13,6 @@ use nexus_mirror_engine::protocol::constants::*;
 use nexus_mirror_engine::protocol::control::{ControlMessage, Position};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 
 use windows::core::Interface;
@@ -123,7 +122,7 @@ pub struct MirrorHandle {
     session: Mutex<Option<ActiveSession>>,
     audio_player: Mutex<Option<NativeAudioPlayer>>,
     window_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
-    tasks: Mutex<Vec<tauri::async_runtime::JoinHandle<()>>>,
+    tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
 impl MirrorHandle {
@@ -172,7 +171,7 @@ impl MirrorHandle {
         }
         if let Ok(mut sess_guard) = self.session.lock() {
             if let Some(mut sess) = sess_guard.take() {
-                tauri::async_runtime::spawn(async move {
+                crate::runtime::spawn(async move {
                     sess.shutdown().await;
                 });
             }
@@ -188,7 +187,6 @@ impl MirrorHandle {
 }
 
 pub async fn launch_mirror(
-    app: AppHandle,
     mut session: ActiveSession,
     turn_screen_off: bool,
     audio_buffer_ms: u16,
@@ -273,7 +271,7 @@ pub async fn launch_mirror(
     // Dedicated control sender task using engine's session socket
     let ctrl_session_sender = session.control_sender();
     let stop_ctrl = stop_flag.clone();
-    let ctrl_task = tauri::async_runtime::spawn(async move {
+    let ctrl_task = crate::runtime::spawn(async move {
         let mut screen_power_on = !turn_screen_off;
         while !stop_ctrl.load(Ordering::Relaxed) {
             let Some(msg) = ctrl_rx.recv().await else {
@@ -347,7 +345,6 @@ pub async fn launch_mirror(
     let running_for_ui = running.clone();
     let screen_off_for_ui = screen_off.clone();
     let ctrl_for_ui = ctrl_tx.clone();
-    let app_for_ui = app.clone();
     let _ = max_fps; // Device server honors max_fps directly; D3D11 presents every decoded frame immediately
 
     let window_thread = std::thread::Builder::new()
@@ -363,7 +360,6 @@ pub async fn launch_mirror(
                 running_for_ui,
                 screen_off_for_ui,
                 ctrl_for_ui,
-                app_for_ui,
                 ready_tx,
             );
         })
@@ -401,7 +397,6 @@ pub async fn launch_mirror(
     });
 
     // If video stream closes naturally (USB unplugged / phone reboot), stop handle cleanly.
-    let app_watch = app;
     let handle_weak = Arc::downgrade(&handle);
     std::thread::Builder::new()
         .name("nexus-mirror-watchdog".to_string())
@@ -409,7 +404,7 @@ pub async fn launch_mirror(
             while let Some(strong) = handle_weak.upgrade() {
                 if !strong.is_running() || strong.stop_flag.load(Ordering::Relaxed) {
                     strong.stop();
-                    let _ = app_watch.emit("scrcpy-stopped", ());
+                    crate::events::emit_scrcpy_stopped();
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(120));
@@ -431,7 +426,6 @@ fn run_native_mirror_window(
     running: Arc<AtomicBool>,
     screen_off: Arc<AtomicBool>,
     ctrl_tx: mpsc::Sender<ControlMessage>,
-    app: AppHandle,
     ready_tx: tokio::sync::oneshot::Sender<Result<(), String>>,
 ) {
     let class_name = to_wide("NexusNativeMirrorClass");
@@ -576,7 +570,7 @@ fn run_native_mirror_window(
     hwnd_slot.store(0, Ordering::SeqCst);
     running.store(false, Ordering::SeqCst);
     stop_flag.store(true, Ordering::SeqCst);
-    let _ = app.emit("scrcpy-stopped", ());
+    crate::events::emit_scrcpy_stopped();
 
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);

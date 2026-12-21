@@ -120,7 +120,6 @@ fn auto_save_permanent(devs: &[DeviceInfo]) {
     }
 }
 
-#[tauri::command]
 pub async fn sc_devices() -> Result<Vec<DeviceInfo>, String> {
     if !is_enabled() {
         return Ok(Vec::new());
@@ -148,13 +147,11 @@ pub async fn sc_devices() -> Result<Vec<DeviceInfo>, String> {
     Ok(devs)
 }
 
-#[tauri::command]
 pub fn sc_kill_adb() {
     // Intentionally a no-op: System ADB belongs to the host environment / user CLI.
     // Nexus never terminates adb.exe to avoid killing user terminal sessions or causing IPC lags.
 }
 
-#[tauri::command]
 pub async fn sc_connect(ip: String, port: u16) -> Result<String, String> {
     ensure_enabled()?;
     let r = WirelessManager::new(adb_client()?).connect(ip.trim(), port).await.map_err(|e| e.to_string())?;
@@ -186,7 +183,6 @@ fn forget_saved_wireless() {
 /// Removes a phone from Nexus: wireless -> `adb disconnect` + forget the saved IP so it
 /// is not auto-reconnected. USB phones cannot be disconnected from software, so the UI just
 /// hides them until they are re-plugged. Stops the mirror if it is running.
-#[tauri::command]
 pub async fn sc_remove_device(serial: String) -> Result<(), String> {
     sc_stop();
     let is_wireless = serial.contains(':') || serial.contains("_adb-tls-connect");
@@ -198,7 +194,6 @@ pub async fn sc_remove_device(serial: String) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
 pub async fn sc_make_permanent(serial: String) -> Result<WirelessConfig, String> {
     ensure_enabled()?;
     let c = WirelessManager::new(adb_client()?).setup_permanent_wireless(&serial).await.map_err(|e| e.to_string())?;
@@ -206,7 +201,6 @@ pub async fn sc_make_permanent(serial: String) -> Result<WirelessConfig, String>
     Ok(c)
 }
 
-#[tauri::command]
 pub async fn sc_saved() -> Result<Option<WirelessConfig>, String> {
     if !is_enabled() {
         return Ok(None);
@@ -243,12 +237,10 @@ pub async fn sc_saved() -> Result<Option<WirelessConfig>, String> {
     Ok(None)
 }
 
-#[tauri::command]
 pub fn sc_load_prefs() -> serde_json::Value {
     std::fs::read_to_string(prefs_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(serde_json::Value::Null)
 }
 
-#[tauri::command]
 pub fn sc_save_prefs(prefs: serde_json::Value) {
     if let Ok(t) = serde_json::to_string_pretty(&prefs) { let _ = std::fs::write(prefs_path(), t); }
 }
@@ -256,17 +248,17 @@ pub fn sc_save_prefs(prefs: serde_json::Value) {
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartOpts {
-    serial: Option<String>,
-    max_size: u16,
-    max_fps: u16,
-    bitrate_mbps: u32,
+    pub serial: Option<String>,
+    pub max_size: u16,
+    pub max_fps: u16,
+    pub bitrate_mbps: u32,
     #[serde(default)]
-    stay_awake: bool,
-    turn_screen_off: bool,
-    audio_enabled: Option<bool>,
-    audio_buffer_ms: Option<u16>,
-    audio_codec: Option<String>,
-    audio_dup: Option<bool>,
+    pub stay_awake: bool,
+    pub turn_screen_off: bool,
+    pub audio_enabled: Option<bool>,
+    pub audio_buffer_ms: Option<u16>,
+    pub audio_codec: Option<String>,
+    pub audio_dup: Option<bool>,
 }
 
 fn sanitize_opts(opts: &StartOpts) -> (u16, u8, u32, u16, String, bool, bool) {
@@ -311,8 +303,7 @@ fn sanitize_opts(opts: &StartOpts) -> (u16, u8, u32, u16, String, bool, bool) {
     (max_size, max_fps, bitrate_mbps, audio_buf, audio_codec, audio_enabled, audio_dup)
 }
 
-#[tauri::command]
-pub async fn sc_start(app: tauri::AppHandle, opts: StartOpts) -> Result<String, String> {
+pub async fn sc_start(opts: StartOpts) -> Result<String, String> {
     ensure_enabled()?;
     let mut target_serial = opts.serial.clone();
     if target_serial.as_deref().unwrap_or("").is_empty() {
@@ -358,7 +349,6 @@ pub async fn sc_start(app: tauri::AppHandle, opts: StartOpts) -> Result<String, 
         .map_err(|e| format!("Screen Mirror failed: {e}"))?;
 
     let handle = super::mirror::launch_mirror(
-        app,
         session,
         opts.turn_screen_off,
         audio_buf,
@@ -385,8 +375,7 @@ pub async fn sc_start(app: tauri::AppHandle, opts: StartOpts) -> Result<String, 
 /// - `turn_screen_off`: toggles phone display power immediately (`SetDisplayPower`) without restarting.
 /// - `audio_enabled`: instant 0ms mute/unmute when audio stream is open (restarts only if audio was initially disabled).
 /// - `audio_dup` / stream codec / bitrate / res / fps: hot-restarts active mirror cleanly.
-#[tauri::command]
-pub async fn sc_live_update(app: tauri::AppHandle, mut opts: StartOpts) -> Result<(), String> {
+pub async fn sc_live_update(mut opts: StartOpts) -> Result<(), String> {
     if !sc_active() {
         return Ok(());
     }
@@ -421,7 +410,7 @@ pub async fn sc_live_update(app: tauri::AppHandle, mut opts: StartOpts) -> Resul
         if opts.serial.as_deref().unwrap_or("").is_empty() {
             opts.serial = prev.serial.clone();
         }
-        sc_start(app, opts).await.map(|_| ())
+        sc_start(opts).await.map(|_| ())
     } else {
         if audio_enabled != prev.audio_enabled {
             handle.set_audio_muted(!audio_enabled);
@@ -435,7 +424,6 @@ pub async fn sc_live_update(app: tauri::AppHandle, mut opts: StartOpts) -> Resul
     }
 }
 
-#[tauri::command]
 pub fn sc_stop() {
     if let Some(handle) = MIRROR.lock().unwrap_or_else(|e| e.into_inner()).take() {
         handle.stop();
@@ -445,7 +433,6 @@ pub fn sc_stop() {
     }
 }
 
-#[tauri::command]
 pub fn sc_active() -> bool {
     if !is_enabled() {
         sc_stop();
@@ -568,27 +555,26 @@ async fn qr_task(id: u64, name: String, pw: String) {
     qr_set(id, "error", "Paired, but the phone did not appear. Keep Wireless debugging on and try Connect.");
 }
 
-#[tauri::command]
-pub fn sc_qr_start() -> Result<String, String> {
+pub fn sc_qr_start_matrix() -> Result<(usize, Vec<bool>), String> {
     ensure_enabled()?;
     let id = QR_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let u = uuid::Uuid::new_v4();
     let name = format!("nexus-{}", &u.simple().to_string()[..6]);
     let pw = format!("{:06}", u.as_u128() % 1_000_000);
     let data = format!("WIFI:T:ADB;S:{name};P:{pw};;");
-    let svg = qrcode::QrCode::new(data.as_bytes()).map_err(|e| e.to_string())?
-        .render::<qrcode::render::svg::Color>()
-        .min_dimensions(160, 160).quiet_zone(true)
-        .dark_color(qrcode::render::svg::Color("#000000"))
-        .light_color(qrcode::render::svg::Color("#ffffff"))
-        .build();
+    let code = qrcode::QrCode::new(data.as_bytes()).map_err(|e| e.to_string())?;
+    let w = code.width();
+    let bits = code
+        .to_colors()
+        .into_iter()
+        .map(|c| c == qrcode::Color::Dark)
+        .collect();
     *QR_STATE.lock().unwrap() = (id, "waiting".into(), "Scan the QR code on your phone".into());
-    tauri::async_runtime::spawn(qr_task(id, name, pw));
-    Ok(svg)
+    crate::runtime::spawn(qr_task(id, name, pw));
+    Ok((w, bits))
 }
 
 /// Returns [state, message]. state: waiting | pairing | done (message = ip:port) | error | idle
-#[tauri::command]
 pub fn sc_qr_status() -> (String, String) {
     if !is_enabled() {
         return ("idle".into(), String::new());
@@ -597,7 +583,6 @@ pub fn sc_qr_status() -> (String, String) {
     if g.1.is_empty() { ("idle".into(), String::new()) } else { (g.1.clone(), g.2.clone()) }
 }
 
-#[tauri::command]
 pub fn sc_qr_cancel() {
     QR_GEN.fetch_add(1, Ordering::SeqCst);
     *QR_STATE.lock().unwrap() = (0, String::new(), String::new());
@@ -617,9 +602,9 @@ mod tests {
         assert!(!is_enabled());
         assert!(!sc_active());
         assert_eq!(sc_qr_status(), ("idle".to_string(), String::new()));
-        assert!(sc_qr_start().is_err());
+        assert!(sc_qr_start_matrix().is_err());
 
-        tauri::async_runtime::block_on(async {
+        crate::runtime::block_on(async {
             assert!(sc_devices().await.unwrap().is_empty());
             assert!(sc_saved().await.unwrap().is_none());
             assert!(sc_connect("127.0.0.1".into(), 5555).await.is_err());

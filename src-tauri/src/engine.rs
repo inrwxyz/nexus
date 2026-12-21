@@ -1,6 +1,5 @@
 use std::sync::{atomic::Ordering, Arc, Condvar, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
 
 static VOICE_WAKE: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
 
@@ -11,6 +10,7 @@ pub fn wake_voice_engine() {
 }
 
 use crate::app_launcher::scan_apps;
+use crate::events;
 use crate::executor::execute_command;
 use crate::island_bridge;
 use crate::pill;
@@ -31,7 +31,6 @@ fn dispatch_heard_command(
     pill: &Arc<pill::CornerPill>,
     use_pill: bool,
     use_island: bool,
-    app: &AppHandle,
 ) {
     let ok = execute_command(raw_cmd, vocab, apps, aliases, Some(v));
 
@@ -41,21 +40,18 @@ fn dispatch_heard_command(
         pill.show_action(raw_cmd, ok);
     }
 
-    let _ = app.emit(
-        "voice-event",
-        serde_json::json!({
-            "type": "action",
-            "text": if ok {
-                format!("Action: \"{}\" (Success)", raw_cmd)
-            } else {
-                format!("Action: \"{}\" (Failed)", raw_cmd)
-            },
-            "status": if ok { "Completed" } else { "Unknown" }
-        }),
+    events::emit_voice(
+        "action",
+        if ok {
+            format!("Action: \"{}\" (Success)", raw_cmd)
+        } else {
+            format!("Action: \"{}\" (Failed)", raw_cmd)
+        },
+        if ok { "Completed" } else { "Unknown" },
     );
 }
 
-pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, app: AppHandle) {
+pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>) {
     let vocab = load_vocab();
     let mut aliases = load_aliases();
     let mut apps = scan_apps();
@@ -66,6 +62,7 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
         // zero CornerPill windows/threads, and zero idle wakeups via Condvar.
         while !settings_state.lock().unwrap().module_should_run_now("voice") {
             voice::set_listening_allowed(false);
+            events::set_mic_level(0.0);
             let g = VOICE_WAKE.0.lock().unwrap();
             let _ = VOICE_WAKE.1.wait_timeout(g, Duration::from_secs(15));
         }
@@ -92,6 +89,7 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
             }
 
             if MIC_MUTED.load(Ordering::Relaxed) {
+                events::set_mic_level(0.0);
                 std::thread::sleep(Duration::from_millis(200));
                 continue;
             }
@@ -143,14 +141,7 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
                                 pill.hide();
                             }
 
-                            let _ = app.emit(
-                                "voice-event",
-                                serde_json::json!({
-                                    "type": "wake",
-                                    "text": "Listening for your command...",
-                                    "status": "Listening"
-                                }),
-                            );
+                            events::emit_voice("wake", "Listening for your command...", "Listening");
 
                             v.reset_buffers();
 
@@ -170,13 +161,10 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
                                         pill.show_speech(next_cmd);
                                     }
 
-                                    let _ = app.emit(
-                                        "voice-event",
-                                        serde_json::json!({
-                                            "type": "speech",
-                                            "text": format!("Heard: \"{}\"", next_cmd),
-                                            "status": "Processing"
-                                        }),
+                                    events::emit_voice(
+                                        "speech",
+                                        format!("Heard: \"{}\"", next_cmd),
+                                        "Processing",
                                     );
 
                                     dispatch_heard_command(
@@ -188,15 +176,20 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
                                         &pill,
                                         use_pill,
                                         use_island,
-                                        &app,
                                     );
                                 } else {
-                                    if use_island { island_bridge::notify_cancel(); }
-                                    else if use_pill { pill.hide(); }
+                                    if use_island {
+                                        island_bridge::notify_cancel();
+                                    } else if use_pill {
+                                        pill.hide();
+                                    }
                                 }
                             } else {
-                                if use_island { island_bridge::notify_cancel(); }
-                                else if use_pill { pill.hide(); }
+                                if use_island {
+                                    island_bridge::notify_cancel();
+                                } else if use_pill {
+                                    pill.hide();
+                                }
                             }
                         } else {
                             sound::play_wake_chime();
@@ -210,13 +203,10 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
                                 pill.hide();
                             }
 
-                            let _ = app.emit(
-                                "voice-event",
-                                serde_json::json!({
-                                    "type": "speech",
-                                    "text": format!("Heard: \"{}\"", cmd),
-                                    "status": "Processing"
-                                }),
+                            events::emit_voice(
+                                "speech",
+                                format!("Heard: \"{}\"", cmd),
+                                "Processing",
                             );
 
                             dispatch_heard_command(
@@ -228,7 +218,6 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
                                 &pill,
                                 use_pill,
                                 use_island,
-                                &app,
                             );
                         }
                     }
@@ -245,6 +234,7 @@ pub fn start_voice_engine(settings_state: Arc<Mutex<settings::AuraSettings>>, ap
 
         // Shutdown Voice resources completely when turned OFF: close mic stream + destroy pill HWND + trim RAM.
         voice::set_listening_allowed(false);
+        events::set_mic_level(0.0);
         pill.destroy();
         drop(v);
         unsafe {

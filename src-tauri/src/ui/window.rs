@@ -1,0 +1,1502 @@
+//! Pure Win32 frameless Direct2D window, tray icon, keyboard/mouse input, and event pump.
+
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows_sys::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
+    GetMonitorInfoW, InvalidateRect, MonitorFromWindow, ReleaseDC, SelectObject, ValidateRect,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    SRCCOPY,
+};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::HiDpi::{
+    GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, ReleaseCapture, SetCapture, VK_BACK, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_RETURN,
+    VK_SHIFT,
+};
+use windows_sys::Win32::UI::Shell::{
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
+    DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW, GetSystemMetrics,
+    GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed, KillTimer,
+    LoadCursorW, LoadImageW, PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu,
+    TranslateMessage, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HTBOTTOM, HTBOTTOMLEFT,
+    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW,
+    IDC_HAND, IDC_IBEAM, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MF_STRING, MSG, NCCALCSIZE_PARAMS,
+    SM_CXFRAME, SM_CXPADDEDBORDER, SM_CXSCREEN, SM_CYFRAME, SM_CYSCREEN, SWP_FRAMECHANGED,
+    SWP_NOZORDER, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN,
+    TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
+    WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW,
+    WS_OVERLAPPEDWINDOW,
+};
+
+use crate::companion;
+use crate::engine;
+use crate::events::{self, UiEvent, WM_APP_REPAINT, WM_APP_SHOW_SETTINGS, WM_APP_TRAY, WM_APP_UI_EVENT};
+use crate::island_bridge;
+use crate::modules::{circle_search, scrcpy};
+use crate::settings::{self, AuraSettings};
+use crate::ui::commands_data::TARGET_LANGS;
+use crate::ui::d2d::D2d;
+use crate::ui::render;
+use crate::ui::state::{HitAction, Tab, TextFocus, UiState};
+use crate::updater;
+use crate::voice;
+use crate::MIC_MUTED;
+
+const TIMER_ANIM: usize = 1;
+const TIMER_TOAST: usize = 2;
+const TIMER_QR_POLL: usize = 3;
+const TIMER_VOICE_RESET: usize = 4;
+const TRAY_ID: u32 = 1;
+const MENU_SETTINGS: usize = 1001;
+const MENU_MUTE: usize = 1002;
+const MENU_QUIT: usize = 1003;
+
+const WM_APP_ASYNC_DONE: u32 = WM_APP_REPAINT + 1;
+
+const MIN_W: f32 = 660.0;
+const MIN_H: f32 = 480.0;
+const DEFAULT_W: f32 = 800.0;
+const DEFAULT_H: f32 = 640.0;
+
+enum AsyncMsg {
+    Devices(Result<Vec<nexus_mirror_engine::DeviceInfo>, String>),
+    MirrorAction(Result<String, String>),
+    UpdateResult(updater::UpdateCheck),
+}
+
+fn async_queue() -> &'static Mutex<Vec<AsyncMsg>> {
+    static Q: OnceLock<Mutex<Vec<AsyncMsg>>> = OnceLock::new();
+    Q.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn post_async(hwnd: isize, msg: AsyncMsg) {
+    async_queue()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(msg);
+    unsafe {
+        let _ = PostMessageW(hwnd as _, WM_APP_ASYNC_DONE, 0, 0);
+    }
+}
+
+pub fn request_show_window() {
+    events::request_show_settings();
+}
+
+pub fn hide_to_tray(hwnd: isize) {
+    unsafe {
+        let _ = ShowWindow(hwnd as _, SW_HIDE);
+        let _ = KillTimer(hwnd as _, TIMER_ANIM);
+    }
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(250));
+        unsafe {
+            let _ = windows_sys::Win32::System::Threading::SetProcessWorkingSetSize(
+                windows_sys::Win32::System::Threading::GetCurrentProcess(),
+                usize::MAX,
+                usize::MAX,
+            );
+        }
+    });
+}
+
+struct WindowCtx {
+    hwnd: isize,
+    d2d: D2d,
+    st: UiState,
+    shared_settings: Arc<Mutex<AuraSettings>>,
+    scale: f32,
+    win_w: f32,
+    win_h: f32,
+    tray_added: bool,
+    verify_dir: Option<PathBuf>,
+}
+
+impl WindowCtx {
+    fn invalidate(&self) {
+        unsafe {
+            let _ = InvalidateRect(self.hwnd as _, std::ptr::null(), 0);
+        }
+    }
+
+    fn show_toast(&mut self, msg: impl Into<String>) {
+        self.st.toast = Some(msg.into());
+        unsafe {
+            let _ = SetTimer(self.hwnd as _, TIMER_TOAST, 2200, None);
+        }
+        self.invalidate();
+    }
+
+    fn sync_anim_timer(&self) {
+        unsafe {
+            let visible = IsWindowVisible(self.hwnd as _) != 0;
+            let need_anim = visible
+                && (self.st.home_pulse > 0.0
+                    || (self.st.tab == Tab::Voice
+                        && self.st.settings.module_enabled("voice")
+                        && !self.st.mic_muted));
+            if need_anim {
+                let _ = SetTimer(self.hwnd as _, TIMER_ANIM, 45, None);
+            } else {
+                let _ = KillTimer(self.hwnd as _, TIMER_ANIM);
+            }
+        }
+    }
+
+    fn apply_dwm_caption(&self) {
+        let dark: i32 = if self.st.theme.is_light { 0 } else { 1 };
+        let no_round: i32 = 1; // DWMWCP_DONOTROUND — sharp square corners matching FOLIO
+        let border_none: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE — kills Windows 11 white border
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                self.hwnd as _,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                &dark as *const i32 as *const _,
+                std::mem::size_of::<i32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                self.hwnd as _,
+                33, // DWMWA_WINDOW_CORNER_PREFERENCE
+                &no_round as *const i32 as *const _,
+                std::mem::size_of::<i32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                self.hwnd as _,
+                34, // DWMWA_BORDER_COLOR
+                &border_none as *const u32 as *const _,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+
+    fn persist_settings(&mut self) {
+        let mut s = self.st.settings.clone();
+        if let Ok(cur) = self.shared_settings.lock() {
+            s.preserve_companion_secrets(&cur);
+        }
+        settings::save_settings(&mut s);
+        *self.shared_settings.lock().unwrap() = s.clone();
+        self.st.settings = s.clone();
+        voice::set_listening_allowed(s.module_should_run_now("voice"));
+        engine::wake_voice_engine();
+        circle_search::sync_with_settings(&s, true);
+        scrcpy::sync_with_settings(&s);
+        let _ = crate::trackpad::push_udp_to_phone("{\"type\":\"status_sync\"}");
+        let cs = circle_search::get_circle_search_status();
+        self.st.cs_registered = cs.hotkey_registered;
+        self.st.cs_hotkey_err = cs.hotkey_error;
+        self.st.refresh_theme();
+        self.apply_dwm_caption();
+        self.sync_anim_timer();
+    }
+
+    fn refresh_devices(&mut self) {
+        if !self.st.settings.module_enabled("scrcpy") || self.st.mirror_checking {
+            return;
+        }
+        self.st.mirror_checking = true;
+        let hwnd = self.hwnd;
+        crate::runtime::spawn(async move {
+            let res = scrcpy::sc_devices().await;
+            post_async(hwnd, AsyncMsg::Devices(res));
+        });
+    }
+
+    fn save_and_live_update_mirror(&mut self) {
+        scrcpy::sc_save_prefs(self.st.mirror_prefs.to_json());
+        if scrcpy::sc_active() {
+            let opts = self.st.mirror_prefs.to_opts(None);
+            let hwnd = self.hwnd;
+            crate::runtime::spawn(async move {
+                let res = scrcpy::sc_live_update(opts)
+                    .await
+                    .map(|_| "Updated stream".to_string());
+                post_async(hwnd, AsyncMsg::MirrorAction(res));
+            });
+        }
+    }
+
+    fn handle_show_from_tray(&mut self) {
+        let first_unlock = !settings::is_boot_unlocked();
+        settings::unlock_boot();
+        if first_unlock {
+            let cur = self.shared_settings.lock().unwrap().clone();
+            voice::set_listening_allowed(cur.module_should_run_now("voice"));
+            engine::wake_voice_engine();
+            circle_search::sync_with_settings(&cur, true);
+            scrcpy::sync_with_settings(&cur);
+        }
+        self.st.settings = self.shared_settings.lock().unwrap().clone();
+        self.st.mic_muted = MIC_MUTED.load(Ordering::SeqCst);
+        self.st.mirror_running = scrcpy::sc_active();
+        self.st.refresh_theme();
+        self.apply_dwm_caption();
+        unsafe {
+            ShowWindow(self.hwnd as _, SW_SHOW);
+            if IsIconic(self.hwnd as _) != 0 {
+                ShowWindow(self.hwnd as _, SW_RESTORE);
+            }
+            SetForegroundWindow(self.hwnd as _);
+        }
+        self.sync_anim_timer();
+        self.invalidate();
+    }
+
+    fn handle_hit(&mut self, action: HitAction) {
+        match action {
+            HitAction::Nav(tab) => {
+                if self.st.tab != tab {
+                    self.st.tab = tab;
+                    self.st.scroll_y = 0.0;
+                    self.st.focus = TextFocus::None;
+                    self.st.recording_hotkey = false;
+                }
+                if tab == Tab::Voice {
+                    self.st.home_pulse = 1.0;
+                } else if tab == Tab::Scrcpy {
+                    self.st.mirror_running = scrcpy::sc_active();
+                    self.refresh_devices();
+                }
+                self.sync_anim_timer();
+            }
+            HitAction::WinMinimize => unsafe {
+                ShowWindow(self.hwnd as _, SW_MINIMIZE);
+            },
+            HitAction::WinMaximize => unsafe {
+                if IsZoomed(self.hwnd as _) != 0 {
+                    ShowWindow(self.hwnd as _, SW_RESTORE);
+                } else {
+                    ShowWindow(self.hwnd as _, SW_MAXIMIZE);
+                }
+            },
+            HitAction::WinClose => hide_to_tray(self.hwnd),
+            HitAction::FocusInput(f) => {
+                self.st.focus = f;
+                self.st.recording_hotkey = false;
+            }
+            HitAction::ClearCmdSearch => {
+                self.st.cmd_search.clear();
+                self.st.focus = TextFocus::CmdSearch;
+            }
+            HitAction::ToggleMicMute => {
+                let next = !MIC_MUTED.load(Ordering::SeqCst);
+                MIC_MUTED.store(next, Ordering::SeqCst);
+                self.st.mic_muted = next;
+                events::emit_mic_mute(next);
+                self.sync_anim_timer();
+            }
+            HitAction::ClearVoiceLog => {
+                self.st.voice_log = format!(
+                    "Cleared · say \"{}\" to begin…",
+                    self.st.default_wake_phrase()
+                );
+            }
+            HitAction::ToggleModule(key) => {
+                let cur = self.st.settings.module_enabled(key);
+                self.st
+                    .settings
+                    .modules
+                    .entry(key.to_string())
+                    .or_default()
+                    .enabled = !cur;
+                self.persist_settings();
+                if key == "scrcpy" && !cur {
+                    self.refresh_devices();
+                }
+            }
+            HitAction::SetWakeWord(w) => {
+                self.st.settings.wake_word = w.to_string();
+                if self.st.voice_log.starts_with("Say \"")
+                    || self.st.voice_log.starts_with("Cleared · say \"")
+                {
+                    let phrase = self.st.default_wake_phrase();
+                    self.st.voice_log = format!("Say \"{phrase}\" followed by a command…");
+                }
+                self.persist_settings();
+            }
+            HitAction::ToggleVoiceAnim => {
+                self.st.settings.voice_animations = !self.st.settings.voice_animations;
+                self.persist_settings();
+            }
+            HitAction::ToggleShowOnIsland => {
+                let want = !self.st.settings.show_on_island;
+                if want && !island_bridge::is_inex_island_installed() {
+                    self.show_toast("Inex Island is not installed");
+                    return;
+                }
+                if want {
+                    self.st.settings.island_animations = true;
+                }
+                self.st.settings.show_on_island = want;
+                self.persist_settings();
+            }
+            HitAction::LaunchCircleSearch => {
+                if !self.st.settings.module_enabled("search") {
+                    self.show_toast("Enable Circle to Search first");
+                    return;
+                }
+                let _ = circle_search::trigger_circle_search();
+            }
+            HitAction::ToggleCsPill => {
+                self.st.settings.circle_search.on_screen_trigger =
+                    !self.st.settings.circle_search.on_screen_trigger;
+                self.persist_settings();
+            }
+            HitAction::StartHotkeyRecord => {
+                self.st.recording_hotkey = !self.st.recording_hotkey;
+                self.st.focus = TextFocus::None;
+            }
+            HitAction::SetCsAction(a) => {
+                self.st.settings.circle_search.default_action = a.to_string();
+                self.persist_settings();
+            }
+            HitAction::CycleCsLang => {
+                let idx = TARGET_LANGS
+                    .iter()
+                    .position(|(c, _)| *c == self.st.settings.circle_search.target_lang)
+                    .unwrap_or(0);
+                self.st.settings.circle_search.target_lang =
+                    TARGET_LANGS[(idx + 1) % TARGET_LANGS.len()].0.to_string();
+                self.persist_settings();
+            }
+            HitAction::SetCsTranslateMode(m) => {
+                self.st.settings.circle_search.translate_mode = m.to_string();
+                self.persist_settings();
+            }
+            HitAction::ToggleCompanionQr => {
+                if self.st.comp_qr.is_some() {
+                    self.st.comp_qr = None;
+                } else {
+                    let mut s = self.shared_settings.lock().unwrap();
+                    if let Some(m) = companion::generate_pairing_qr_matrix(&mut s) {
+                        self.st.comp_qr = Some(m);
+                        self.st.settings = s.clone();
+                    }
+                }
+            }
+            HitAction::UnpairCompanion => {
+                {
+                    let mut s = self.shared_settings.lock().unwrap();
+                    companion::revoke(&mut s);
+                    self.st.settings = s.clone();
+                }
+                self.st.comp_qr = None;
+                self.st.phone_wp_bmp = None;
+                self.st.phone_wp_dirty = true;
+                self.show_toast("Phone unpaired");
+            }
+            HitAction::ToggleCompTrackpad => {
+                self.st.settings.companion.touchpad = !self.st.settings.companion.touchpad;
+                self.persist_settings();
+            }
+            HitAction::ToggleCompKeyboard => {
+                self.st.settings.companion.keyboard_relay =
+                    !self.st.settings.companion.keyboard_relay;
+                self.persist_settings();
+            }
+            HitAction::SensitivitySlider(track) => {
+                self.st.dragging_sens = true;
+                self.update_sens_from_x(self.st.mx, track);
+                unsafe {
+                    SetCapture(self.hwnd as _);
+                }
+            }
+            HitAction::ToggleCompRemoteTerminal => {
+                if self.st.settings.companion.remote_terminal {
+                    self.st.settings.companion.remote_terminal = false;
+                    self.persist_settings();
+                } else {
+                    self.st.show_term_modal = true;
+                    self.st.term_modal_ack = false;
+                }
+            }
+            HitAction::ToggleCompIsland => {
+                let want = !self.st.settings.companion.island_animation;
+                if want && !island_bridge::is_inex_island_installed() {
+                    self.show_toast("Inex Island is not installed");
+                    return;
+                }
+                self.st.settings.companion.island_animation = want;
+                self.persist_settings();
+            }
+            HitAction::TermModalAck => {
+                self.st.term_modal_ack = !self.st.term_modal_ack;
+            }
+            HitAction::TermModalCancel => {
+                self.st.show_term_modal = false;
+                self.st.term_modal_ack = false;
+            }
+            HitAction::TermModalGrant => {
+                if self.st.term_modal_ack {
+                    self.st.show_term_modal = false;
+                    self.st.term_modal_ack = false;
+                    self.st.settings.companion.remote_terminal = true;
+                    self.persist_settings();
+                    self.show_toast("Remote Terminal enabled");
+                }
+            }
+            HitAction::MirrorRefresh => self.refresh_devices(),
+            HitAction::MirrorRemoveDevice(serial) => {
+                let hwnd = self.hwnd;
+                crate::runtime::spawn(async move {
+                    let res = scrcpy::sc_remove_device(serial)
+                        .await
+                        .map(|_| "Device removed".to_string());
+                    post_async(hwnd, AsyncMsg::MirrorAction(res));
+                });
+            }
+            HitAction::MirrorStartUsb => {
+                if !self.st.settings.module_enabled("scrcpy") {
+                    self.show_toast("Enable Screen Mirror first");
+                    return;
+                }
+                let opts = self.st.mirror_prefs.to_opts(None);
+                let hwnd = self.hwnd;
+                self.st.mirror_status = "Starting USB mirror…".to_string();
+                crate::runtime::spawn(async move {
+                    let res = scrcpy::sc_start(opts).await;
+                    post_async(hwnd, AsyncMsg::MirrorAction(res));
+                });
+            }
+            HitAction::MirrorQrToggle => {
+                if self.st.mirror_qr.is_some() {
+                    scrcpy::sc_qr_cancel();
+                    self.st.mirror_qr = None;
+                    self.st.mirror_qr_state = "idle".to_string();
+                    self.st.mirror_qr_msg.clear();
+                    unsafe {
+                        let _ = KillTimer(self.hwnd as _, TIMER_QR_POLL);
+                    }
+                } else {
+                    if !self.st.settings.module_enabled("scrcpy") {
+                        self.show_toast("Enable Screen Mirror first");
+                        return;
+                    }
+                    match scrcpy::sc_qr_start_matrix() {
+                        Ok(m) => {
+                            self.st.mirror_qr = Some(m);
+                            self.st.mirror_qr_state = "waiting".to_string();
+                            self.st.mirror_qr_msg = "Scan the QR code on your phone".to_string();
+                            unsafe {
+                                let _ = SetTimer(self.hwnd as _, TIMER_QR_POLL, 600, None);
+                            }
+                        }
+                        Err(e) => self.show_toast(e),
+                    }
+                }
+            }
+            HitAction::MirrorConnectIp => {
+                if !self.st.settings.module_enabled("scrcpy") {
+                    self.show_toast("Enable Screen Mirror first");
+                    return;
+                }
+                let ip = self.st.mirror_ip.trim().to_string();
+                let port: u16 = self.st.mirror_port.trim().parse().unwrap_or(5555);
+                let hwnd = self.hwnd;
+                self.st.mirror_status = format!("Connecting to {ip}:{port}…");
+                crate::runtime::spawn(async move {
+                    let res = scrcpy::sc_connect(ip, port).await;
+                    post_async(hwnd, AsyncMsg::MirrorAction(res));
+                });
+            }
+            HitAction::MirrorMakePermanent(serial) => {
+                let hwnd = self.hwnd;
+                crate::runtime::spawn(async move {
+                    let res = scrcpy::sc_make_permanent(serial)
+                        .await
+                        .map(|c| format!("Saved {}:{}", c.ip, c.port));
+                    post_async(hwnd, AsyncMsg::MirrorAction(res));
+                });
+            }
+            HitAction::MirrorStartStop => {
+                if scrcpy::sc_active() {
+                    scrcpy::sc_stop();
+                    self.st.mirror_running = false;
+                    self.st.mirror_status = "Not running".to_string();
+                } else if !self.st.settings.module_enabled("scrcpy") {
+                    self.show_toast("Enable Screen Mirror first");
+                    return;
+                } else {
+                    let serial = self.st.mirror_devices.first().map(|d| d.serial.clone());
+                    let opts = self.st.mirror_prefs.to_opts(serial);
+                    let hwnd = self.hwnd;
+                    self.st.mirror_status = "Starting mirror…".to_string();
+                    crate::runtime::spawn(async move {
+                        let res = scrcpy::sc_start(opts).await;
+                        post_async(hwnd, AsyncMsg::MirrorAction(res));
+                    });
+                }
+            }
+            HitAction::MirrorSetRes(v) => {
+                self.st.mirror_prefs.max_size = v;
+                self.save_and_live_update_mirror();
+            }
+            HitAction::MirrorSetBitrate(v) => {
+                self.st.mirror_prefs.bitrate_mbps = v;
+                self.save_and_live_update_mirror();
+            }
+            HitAction::MirrorSetFps(v) => {
+                self.st.mirror_prefs.max_fps = v;
+                self.save_and_live_update_mirror();
+            }
+            HitAction::MirrorToggleScreenOff => {
+                self.st.mirror_prefs.turn_screen_off = !self.st.mirror_prefs.turn_screen_off;
+                self.save_and_live_update_mirror();
+            }
+            HitAction::MirrorToggleAudio => {
+                self.st.mirror_prefs.audio_enabled = !self.st.mirror_prefs.audio_enabled;
+                self.save_and_live_update_mirror();
+            }
+            HitAction::MirrorSetAudioBuf(v) => {
+                self.st.mirror_prefs.audio_buffer_ms = v;
+                self.save_and_live_update_mirror();
+            }
+            HitAction::MirrorSetAudioCodec(c) => {
+                self.st.mirror_prefs.audio_codec = c.to_string();
+                self.save_and_live_update_mirror();
+            }
+            HitAction::MirrorToggleAudioDup => {
+                self.st.mirror_prefs.audio_dup = !self.st.mirror_prefs.audio_dup;
+                self.save_and_live_update_mirror();
+            }
+            HitAction::ToggleStartup => {
+                self.st.settings.launch_at_login = !self.st.settings.launch_at_login;
+                self.persist_settings();
+            }
+            HitAction::ToggleAutoUpdater => {
+                self.st.settings.auto_updater = !self.st.settings.auto_updater;
+                self.persist_settings();
+            }
+            HitAction::SetThemeMode(mode) => {
+                self.st.settings.theme_mode = mode.to_string();
+                self.persist_settings();
+            }
+            HitAction::ToggleSysIsland => {
+                let want = !self.st.settings.island_animations;
+                if want && !island_bridge::is_inex_island_installed() {
+                    self.show_toast("Inex Island is not installed");
+                    return;
+                }
+                self.st.settings.island_animations = want;
+                if !want {
+                    self.st.settings.show_on_island = false;
+                }
+                self.persist_settings();
+            }
+            HitAction::ResetApp => {
+                let armed_fresh = self
+                    .st
+                    .reset_armed_at
+                    .map(|t| t.elapsed() < Duration::from_secs(4))
+                    .unwrap_or(false);
+                if self.st.reset_armed && armed_fresh {
+                    self.st.reset_armed = false;
+                    self.st.reset_armed_at = None;
+                    let def = AuraSettings {
+                        theme_mode: self.st.settings.theme_mode.clone(),
+                        ..Default::default()
+                    };
+                    self.st.settings = def;
+                    self.persist_settings();
+                    self.show_toast("Settings reset to defaults");
+                } else {
+                    self.st.reset_armed = true;
+                    self.st.reset_armed_at = Some(Instant::now());
+                }
+            }
+            HitAction::CheckUpdates => {
+                if let Some(url) = self.st.update_release_url.clone() {
+                    if self.st.update_available.is_some() && crate::safety::url_allowed(&url) {
+                        let _ = std::process::Command::new("explorer.exe").arg(url).spawn();
+                        return;
+                    }
+                }
+                if self.st.update_checking {
+                    return;
+                }
+                self.st.update_checking = true;
+                self.st.update_status = "Checking GitHub Releases…".to_string();
+                let hwnd = self.hwnd;
+                std::thread::spawn(move || {
+                    let res = updater::check_latest_release();
+                    post_async(hwnd, AsyncMsg::UpdateResult(res));
+                });
+            }
+            HitAction::OpenUrl(url) => {
+                if crate::safety::url_allowed(url) {
+                    let _ = std::process::Command::new("explorer.exe").arg(url).spawn();
+                }
+            }
+        }
+        self.invalidate();
+    }
+
+    fn update_sens_from_x(&mut self, mx: f32, track: crate::ui::state::Rect) {
+        if track.w <= 1.0 {
+            return;
+        }
+        let f = ((mx - track.x) / track.w).clamp(0.0, 1.0);
+        let val = ((0.5 + f * 2.0) * 10.0).round() / 10.0;
+        self.st.settings.companion.sensitivity = val;
+        self.invalidate();
+    }
+
+    fn handle_char(&mut self, ch: char) {
+        if ch.is_control() {
+            return;
+        }
+        match self.st.focus {
+            TextFocus::CmdSearch => {
+                self.st.cmd_search.push(ch);
+                self.invalidate();
+            }
+            TextFocus::MirrorIp => {
+                if (ch.is_ascii_digit() || ch == '.' || ch == ':' || ch == '-' || ch.is_ascii_alphabetic())
+                    && self.st.mirror_ip.len() < 42
+                {
+                    self.st.mirror_ip.push(ch);
+                    self.invalidate();
+                }
+            }
+            TextFocus::MirrorPort => {
+                if ch.is_ascii_digit() && self.st.mirror_port.len() < 5 {
+                    self.st.mirror_port.push(ch);
+                    self.invalidate();
+                }
+            }
+            TextFocus::None => {}
+        }
+    }
+
+    fn handle_keydown(&mut self, vk: u16) {
+        unsafe {
+            let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
+            let alt = GetKeyState(VK_MENU as i32) < 0;
+            let shift = GetKeyState(VK_SHIFT as i32) < 0;
+
+            if self.st.recording_hotkey {
+                if vk == VK_ESCAPE {
+                    self.st.recording_hotkey = false;
+                    self.invalidate();
+                    return;
+                }
+                if matches!(vk, VK_CONTROL | VK_SHIFT | VK_MENU | 0x5B | 0x5C) {
+                    return;
+                }
+                let mut parts: Vec<String> = Vec::new();
+                if ctrl { parts.push("Ctrl".to_string()); }
+                if alt { parts.push("Alt".to_string()); }
+                if shift { parts.push("Shift".to_string()); }
+                let key_name = match vk {
+                    0x20 => Some("Space".to_string()),
+                    0x41..=0x5A => Some(((vk as u8) as char).to_string()),
+                    0x30..=0x39 => Some(((vk as u8) as char).to_string()),
+                    0x70..=0x7B => Some(format!("F{}", vk - 0x6F)),
+                    _ => None,
+                };
+                if let Some(kn) = key_name {
+                    parts.push(kn);
+                    self.st.settings.circle_search.hotkey = parts.join("+");
+                    self.st.recording_hotkey = false;
+                    self.persist_settings();
+                    self.invalidate();
+                }
+                return;
+            }
+
+            if ctrl && vk == b'F' as u16 && self.st.tab == Tab::Commands {
+                self.st.focus = TextFocus::CmdSearch;
+                self.invalidate();
+                return;
+            }
+            if vk == VK_ESCAPE {
+                if self.st.show_term_modal {
+                    self.st.show_term_modal = false;
+                } else if self.st.focus == TextFocus::CmdSearch && !self.st.cmd_search.is_empty() {
+                    self.st.cmd_search.clear();
+                } else {
+                    self.st.focus = TextFocus::None;
+                }
+                self.invalidate();
+                return;
+            }
+            if vk == VK_BACK {
+                match self.st.focus {
+                    TextFocus::CmdSearch => {
+                        self.st.cmd_search.pop();
+                        self.invalidate();
+                    }
+                    TextFocus::MirrorIp => {
+                        self.st.mirror_ip.pop();
+                        self.invalidate();
+                    }
+                    TextFocus::MirrorPort => {
+                        self.st.mirror_port.pop();
+                        self.invalidate();
+                    }
+                    TextFocus::None => {}
+                }
+            }
+            if vk == VK_RETURN && matches!(self.st.focus, TextFocus::MirrorIp | TextFocus::MirrorPort) {
+                self.handle_hit(HitAction::MirrorConnectIp);
+            }
+        }
+    }
+
+    fn drain_events(&mut self) {
+        for ev in events::drain() {
+            match ev {
+                UiEvent::Voice { text, status, .. } => {
+                    self.st.voice_status = status.clone();
+                    self.st.voice_log = text;
+                    unsafe {
+                        if status == "Completed" || status == "Unknown" {
+                            let _ = SetTimer(self.hwnd as _, TIMER_VOICE_RESET, 4000, None);
+                        } else {
+                            let _ = KillTimer(self.hwnd as _, TIMER_VOICE_RESET);
+                        }
+                    }
+                }
+                UiEvent::MicMuteChanged(muted) => {
+                    self.st.mic_muted = muted;
+                    self.sync_anim_timer();
+                }
+                UiEvent::CompanionPairingChanged => {
+                    self.st.settings = self.shared_settings.lock().unwrap().clone();
+                    if self.st.settings.companion.auth_token.is_some() {
+                        self.st.comp_qr = None;
+                    }
+                    self.st.phone_wp_dirty = true;
+                }
+                UiEvent::ScrcpyStopped => {
+                    self.st.mirror_running = false;
+                    self.st.mirror_status = "Not running".to_string();
+                }
+                UiEvent::UpdateAvailable(ver) => {
+                    self.st.update_available = Some(ver.clone());
+                    self.st.update_release_url = Some(updater::RELEASES_URL.to_string());
+                    self.st.update_status = format!("Update available: v{ver}");
+                }
+                UiEvent::TriggerCircleSearch => {
+                    let _ = circle_search::trigger_circle_search();
+                }
+            }
+        }
+        self.invalidate();
+    }
+
+    fn drain_async(&mut self) {
+        let msgs: Vec<AsyncMsg> = async_queue()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect();
+        for m in msgs {
+            match m {
+                AsyncMsg::Devices(res) => {
+                    self.st.mirror_checking = false;
+                    match res {
+                        Ok(devs) => {
+                            self.st.mirror_devices = devs;
+                            if self.st.mirror_devices.is_empty() && !self.st.mirror_running {
+                                self.st.mirror_status = "No USB or Wi-Fi ADB device connected".to_string();
+                            }
+                        }
+                        Err(e) => {
+                            self.st.mirror_status = e;
+                        }
+                    }
+                }
+                AsyncMsg::MirrorAction(res) => {
+                    self.st.mirror_running = scrcpy::sc_active();
+                    match res {
+                        Ok(msg) => {
+                            self.st.mirror_status = if self.st.mirror_running {
+                                "Mirroring active".to_string()
+                            } else {
+                                msg.clone()
+                            };
+                            self.show_toast(msg);
+                        }
+                        Err(e) => {
+                            self.st.mirror_status = e.clone();
+                            self.show_toast(e);
+                        }
+                    }
+                    self.refresh_devices();
+                }
+                AsyncMsg::UpdateResult(u) => {
+                    self.st.update_checking = false;
+                    if let Some(err) = u.error {
+                        self.st.update_status = format!("Update check failed: {err}");
+                    } else if u.available {
+                        self.st.update_available = Some(u.latest_version.clone());
+                        self.st.update_release_url = Some(u.release_url);
+                        self.st.update_status = format!("Update available: v{}", u.latest_version);
+                    } else {
+                        self.st.update_available = None;
+                        self.st.update_release_url = None;
+                        self.st.update_status = format!("Up to date (v{})", u.current_version);
+                    }
+                }
+            }
+        }
+        self.invalidate();
+    }
+
+    fn show_tray_menu(&mut self) {
+        unsafe {
+            let menu = CreatePopupMenu();
+            if menu.is_null() {
+                return;
+            }
+            let s1 = to_wide("Nexus Settings");
+            let mute_lbl = if MIC_MUTED.load(Ordering::SeqCst) {
+                "Unmute Microphone (Muted)"
+            } else {
+                "Mute Microphone"
+            };
+            let s2 = to_wide(mute_lbl);
+            let s3 = to_wide("Quit Nexus");
+            AppendMenuW(menu, MF_STRING, MENU_SETTINGS, s1.as_ptr());
+            AppendMenuW(menu, MF_STRING, MENU_MUTE, s2.as_ptr());
+            AppendMenuW(menu, MF_STRING, MENU_QUIT, s3.as_ptr());
+
+            let mut pt = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut pt);
+            SetForegroundWindow(self.hwnd as _);
+            let cmd = TrackPopupMenu(
+                menu,
+                TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                pt.x,
+                pt.y,
+                0,
+                self.hwnd as _,
+                std::ptr::null(),
+            );
+            DestroyMenu(menu);
+            match cmd as usize {
+                MENU_SETTINGS => self.handle_show_from_tray(),
+                MENU_MUTE => self.handle_hit(HitAction::ToggleMicMute),
+                MENU_QUIT => {
+                    scrcpy::sc_stop();
+                    self.remove_tray_icon();
+                    DestroyWindow(self.hwnd as _);
+                    PostQuitMessage(0);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn add_tray_icon(&mut self) {
+        unsafe {
+            let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+            nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+            nid.hWnd = self.hwnd as _;
+            nid.uID = TRAY_ID;
+            nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+            nid.uCallbackMessage = WM_APP_TRAY;
+            let icon = load_app_icon(16);
+            nid.hIcon = icon;
+            let tip = to_wide("Nexus - Ambient Voice Automation");
+            let copy_len = tip.len().min(nid.szTip.len());
+            nid.szTip[..copy_len].copy_from_slice(&tip[..copy_len]);
+            if Shell_NotifyIconW(NIM_ADD, &nid) != 0 {
+                self.tray_added = true;
+            }
+        }
+    }
+
+    fn remove_tray_icon(&mut self) {
+        if !self.tray_added {
+            return;
+        }
+        unsafe {
+            let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+            nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+            nid.hWnd = self.hwnd as _;
+            nid.uID = TRAY_ID;
+            let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+        }
+        self.tray_added = false;
+    }
+
+    fn capture_bmp(&mut self, path: &std::path::Path) -> bool {
+        unsafe {
+            let hwnd = self.hwnd as HWND;
+            let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            GetClientRect(hwnd, &mut rc);
+            let w = (rc.right - rc.left).max(1);
+            let h = (rc.bottom - rc.top).max(1);
+            let dc = GetDC(hwnd);
+            if dc.is_null() { return false; }
+            let mem = CreateCompatibleDC(dc);
+            let bmp = CreateCompatibleBitmap(dc, w, h);
+            let old = SelectObject(mem, bmp as *mut _);
+            let ok = BitBlt(mem, 0, 0, w, h, dc, 0, 0, SRCCOPY) != 0;
+
+            let mut bi: BITMAPINFO = std::mem::zeroed();
+            bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bi.bmiHeader.biWidth = w;
+            bi.bmiHeader.biHeight = -h;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            let mut pixels = vec![0u8; (w * h * 4) as usize];
+            let lines = GetDIBits(mem, bmp, 0, h as u32, pixels.as_mut_ptr() as *mut _, &mut bi, DIB_RGB_COLORS);
+
+            SelectObject(mem, old);
+            DeleteObject(bmp as *mut _);
+            DeleteDC(mem);
+            ReleaseDC(hwnd, dc);
+            if !ok || lines == 0 {
+                return false;
+            }
+            for px in pixels.as_chunks_mut::<4>().0 {
+                px[3] = 255;
+            }
+            if let Ok(png) = crate::modules::circle_search::capture::encode_png(w as u32, h as u32, &pixels) {
+                return std::fs::write(path, png).is_ok();
+            }
+            false
+        }
+    }
+
+    fn run_verify_shots(&mut self, dir: &std::path::Path) {
+        let _ = std::fs::create_dir_all(dir);
+        let shots = [
+            (Tab::Voice, "dark", "01_voice.png"),
+            (Tab::Commands, "dark", "02_commands.png"),
+            (Tab::Search, "dark", "03_circle_search.png"),
+            (Tab::Companion, "dark", "04_phone_link.png"),
+            (Tab::Scrcpy, "dark", "05_screen_mirror.png"),
+            (Tab::System, "dark", "06_system.png"),
+            (Tab::About, "dark", "07_about.png"),
+            (Tab::System, "light", "08_system_light.png"),
+        ];
+        let orig_mode = self.st.settings.theme_mode.clone();
+        for (tab, mode, fname) in shots {
+            self.st.tab = tab;
+            self.st.scroll_y = 0.0;
+            self.st.settings.theme_mode = mode.to_string();
+            self.st.refresh_theme();
+            self.d2d.set_scale(self.scale);
+            render::draw(&mut self.d2d, &mut self.st, self.win_w, self.win_h);
+            unsafe {
+                let mut msg: MSG = std::mem::zeroed();
+                while windows_sys::Win32::UI::WindowsAndMessaging::PeekMessageW(
+                    &mut msg,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    windows_sys::Win32::UI::WindowsAndMessaging::PM_REMOVE,
+                ) != 0
+                {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(80));
+            render::draw(&mut self.d2d, &mut self.st, self.win_w, self.win_h);
+            let _ = self.capture_bmp(&dir.join(fname));
+        }
+        self.st.settings.theme_mode = orig_mode;
+        self.st.refresh_theme();
+    }
+}
+
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn load_app_icon(size: i32) -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
+    let Ok(exe) = std::env::current_exe() else {
+        return std::ptr::null_mut();
+    };
+    let wpath = to_wide(&exe.to_string_lossy());
+    let mut big = std::ptr::null_mut();
+    let mut small = std::ptr::null_mut();
+    let count = unsafe {
+        windows_sys::Win32::UI::Shell::ExtractIconExW(wpath.as_ptr(), 0, &mut big, &mut small, 1)
+    };
+    if count == 0 {
+        let hinst = unsafe { GetModuleHandleW(std::ptr::null()) };
+        return unsafe {
+            LoadImageW(
+                hinst,
+                std::ptr::dangling::<u16>(),
+                IMAGE_ICON,
+                size,
+                size,
+                LR_SHARED | LR_DEFAULTSIZE,
+            )
+        };
+    }
+    if size <= 16 {
+        if !big.is_null() {
+            unsafe { let _ = DestroyIcon(big); }
+        }
+        small
+    } else {
+        if !small.is_null() {
+            unsafe { let _ = DestroyIcon(small); }
+        }
+        big
+    }
+}
+
+pub fn run_native_ui(
+    shared_settings: Arc<Mutex<AuraSettings>>,
+    start_silent: bool,
+    verify_dir: Option<PathBuf>,
+) {
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        );
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let hinst = GetModuleHandleW(std::ptr::null());
+        let cls = to_wide("NexusMainWindowD2D");
+        let title = to_wide("Nexus");
+        let icon_big = load_app_icon(32);
+        let icon_sm = load_app_icon(16);
+
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
+            lpfnWndProc: Some(main_wnd_proc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: hinst,
+            hIcon: icon_big,
+            hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
+            hbrBackground: std::ptr::null_mut(),
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: cls.as_ptr(),
+            hIconSm: icon_sm,
+        };
+        let _ = RegisterClassExW(&wc);
+
+        let sw = GetSystemMetrics(SM_CXSCREEN);
+        let sh = GetSystemMetrics(SM_CYSCREEN);
+        let ww = DEFAULT_W as i32;
+        let wh = DEFAULT_H as i32;
+        let wx = ((sw - ww) / 2).max(20);
+        let wy = ((sh - wh) / 2).max(20);
+
+        let hwnd = CreateWindowExW(
+            WS_EX_APPWINDOW,
+            cls.as_ptr(),
+            title.as_ptr(),
+            WS_OVERLAPPEDWINDOW,
+            wx,
+            wy,
+            ww,
+            wh,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            hinst,
+            std::ptr::null(),
+        );
+        if hwnd.is_null() {
+            return;
+        }
+
+        let dpi = GetDpiForWindow(hwnd);
+        let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+        let phys_w = (DEFAULT_W * scale).round() as i32;
+        let phys_h = (DEFAULT_H * scale).round() as i32;
+        let px = ((sw - phys_w) / 2).max(0);
+        let py = ((sh - phys_h) / 2).max(0);
+        SetWindowPos(hwnd, std::ptr::null_mut(), px, py, phys_w, phys_h, SWP_NOZORDER | SWP_FRAMECHANGED);
+
+        let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        GetClientRect(hwnd, &mut rc);
+        let cw = (rc.right - rc.left).max(1) as u32;
+        let ch = (rc.bottom - rc.top).max(1) as u32;
+
+        let d2d = match D2d::new(hwnd as isize, cw, ch) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("Direct2D init failed: {e}");
+                DestroyWindow(hwnd);
+                return;
+            }
+        };
+
+        let initial = shared_settings.lock().unwrap().clone();
+        let mut ctx = Box::new(WindowCtx {
+            hwnd: hwnd as isize,
+            d2d,
+            st: UiState::new(initial),
+            shared_settings,
+            scale,
+            win_w: cw as f32 / scale,
+            win_h: ch as f32 / scale,
+            tray_added: false,
+            verify_dir: verify_dir.clone(),
+        });
+        ctx.apply_dwm_caption();
+        events::register_ui_hwnd(hwnd as isize);
+
+        if verify_dir.is_none() {
+            ctx.add_tray_icon();
+        }
+
+        let ptr = Box::into_raw(ctx);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
+
+        if let Some(dir) = verify_dir {
+            ShowWindow(hwnd, SW_SHOW);
+            SetForegroundWindow(hwnd);
+            std::thread::sleep(Duration::from_millis(120));
+            (*ptr).run_verify_shots(&dir);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            let _ = Box::from_raw(ptr);
+            DestroyWindow(hwnd);
+            return;
+        }
+
+        if start_silent {
+            hide_to_tray(hwnd as isize);
+        } else {
+            (*ptr).handle_show_from_tray();
+        }
+
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        events::register_ui_hwnd(0);
+        if !icon_big.is_null() {
+            let _ = DestroyIcon(icon_big);
+        }
+        if !icon_sm.is_null() {
+            let _ = DestroyIcon(icon_sm);
+        }
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        let mut dropped = Box::from_raw(ptr);
+        dropped.remove_tray_icon();
+    }
+}
+
+unsafe extern "system" fn main_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    // Handle WM_NCCALCSIZE before GWLP_USERDATA is set so Windows never draws a default frame/white edge.
+    if msg == WM_NCCALCSIZE {
+        if wparam != 0 {
+            if IsZoomed(hwnd) != 0 {
+                let params = &mut *(lparam as *mut NCCALCSIZE_PARAMS);
+                let fx = GetSystemMetrics(SM_CXFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+                let fy = GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+                params.rgrc[0].left += fx;
+                params.rgrc[0].right -= fx;
+                params.rgrc[0].top += fy;
+                params.rgrc[0].bottom -= fy;
+            }
+            return 0;
+        }
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    if msg == WM_NCACTIVATE {
+        return 1;
+    }
+    if msg == WM_ERASEBKGND {
+        return 1;
+    }
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowCtx;
+    if ptr.is_null() {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    let ctx = &mut *ptr;
+
+    match msg {
+        WM_GETMINMAXINFO => {
+            let mmi = lparam as *mut windows_sys::Win32::UI::WindowsAndMessaging::MINMAXINFO;
+            if !mmi.is_null() {
+                (*mmi).ptMinTrackSize.x = (MIN_W * ctx.scale).round() as i32;
+                (*mmi).ptMinTrackSize.y = (MIN_H * ctx.scale).round() as i32;
+                let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                let mut mi: MONITORINFO = std::mem::zeroed();
+                mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                    (*mmi).ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
+                    (*mmi).ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
+                    (*mmi).ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
+                    (*mmi).ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
+                }
+            }
+            0
+        }
+        WM_NCHITTEST => {
+            let sx = (lparam & 0xFFFF) as i16 as i32;
+            let sy = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            GetWindowRect(hwnd, &mut wr);
+            let border = (6.0 * ctx.scale).round() as i32;
+            if IsZoomed(hwnd) == 0 {
+                let left = sx < wr.left + border;
+                let right = sx >= wr.right - border;
+                let top = sy < wr.top + border;
+                let bottom = sy >= wr.bottom - border;
+                if top && left { return HTTOPLEFT as isize; }
+                if top && right { return HTTOPRIGHT as isize; }
+                if bottom && left { return HTBOTTOMLEFT as isize; }
+                if bottom && right { return HTBOTTOMRIGHT as isize; }
+                if left { return HTLEFT as isize; }
+                if right { return HTRIGHT as isize; }
+                if top { return HTTOP as isize; }
+                if bottom { return HTBOTTOM as isize; }
+            }
+            let lx = (sx - wr.left) as f32 / ctx.scale;
+            let ly = (sy - wr.top) as f32 / ctx.scale;
+            if ctx.st.drag_regions.iter().any(|r| r.contains(lx, ly)) {
+                return HTCAPTION as isize;
+            }
+            HTCLIENT as isize
+        }
+        WM_DPICHANGED => {
+            let new_dpi = (wparam & 0xFFFF) as u32;
+            if new_dpi > 0 {
+                ctx.scale = new_dpi as f32 / 96.0;
+            }
+            let suggested = lparam as *const RECT;
+            if !suggested.is_null() {
+                let r = &*suggested;
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOZORDER,
+                );
+            }
+            ctx.invalidate();
+            0
+        }
+        WM_SIZE => {
+            let cw = (lparam & 0xFFFF) as u32;
+            let ch = ((lparam >> 16) & 0xFFFF) as u32;
+            if cw > 0 && ch > 0 {
+                ctx.d2d.resize(cw, ch);
+                ctx.win_w = cw as f32 / ctx.scale;
+                ctx.win_h = ch as f32 / ctx.scale;
+            }
+            ctx.invalidate();
+            0
+        }
+        WM_PAINT => {
+            ctx.d2d.set_scale(ctx.scale);
+            render::draw(&mut ctx.d2d, &mut ctx.st, ctx.win_w, ctx.win_h);
+            ValidateRect(hwnd, std::ptr::null());
+            0
+        }
+        WM_SETCURSOR => {
+            if (lparam & 0xFFFF) as u32 == HTCLIENT {
+                let over_hit = ctx.st.hits.iter().any(|(r, _)| r.contains(ctx.st.mx, ctx.st.my));
+                let cur = if matches!(ctx.st.focus, TextFocus::CmdSearch | TextFocus::MirrorIp | TextFocus::MirrorPort)
+                    && over_hit
+                    && ctx
+                        .st
+                        .hits
+                        .iter()
+                        .any(|(r, a)| r.contains(ctx.st.mx, ctx.st.my) && matches!(a, HitAction::FocusInput(_)))
+                {
+                    IDC_IBEAM
+                } else if over_hit {
+                    IDC_HAND
+                } else {
+                    IDC_ARROW
+                };
+                windows_sys::Win32::UI::WindowsAndMessaging::SetCursor(LoadCursorW(
+                    std::ptr::null_mut(),
+                    cur,
+                ));
+                return 1;
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_MOUSEMOVE => {
+            let lx = (lparam & 0xFFFF) as i16 as f32 / ctx.scale;
+            let ly = ((lparam >> 16) & 0xFFFF) as i16 as f32 / ctx.scale;
+            ctx.st.mx = lx;
+            ctx.st.my = ly;
+            if ctx.st.dragging_sens {
+                ctx.update_sens_from_x(lx, ctx.st.sens_slider_rect);
+            }
+            ctx.invalidate();
+            0
+        }
+        WM_LBUTTONDOWN => {
+            let lx = (lparam & 0xFFFF) as i16 as f32 / ctx.scale;
+            let ly = ((lparam >> 16) & 0xFFFF) as i16 as f32 / ctx.scale;
+            ctx.st.mx = lx;
+            ctx.st.my = ly;
+            if ctx.st.drag_regions.iter().any(|r| r.contains(lx, ly)) {
+                SendMessageW(hwnd, 0x00A1 /* WM_NCLBUTTONDOWN */, HTCAPTION as usize, 0);
+                return 0;
+            }
+            if let Some((_, act)) = ctx
+                .st
+                .hits
+                .iter()
+                .rev()
+                .find(|(r, _)| r.contains(lx, ly))
+                .cloned()
+            {
+                if !matches!(act, HitAction::FocusInput(_)) {
+                    ctx.st.focus = TextFocus::None;
+                }
+                ctx.handle_hit(act);
+            } else {
+                ctx.st.focus = TextFocus::None;
+                ctx.invalidate();
+            }
+            0
+        }
+        WM_LBUTTONUP => {
+            if ctx.st.dragging_sens {
+                ctx.st.dragging_sens = false;
+                let _ = ReleaseCapture();
+                ctx.persist_settings();
+            }
+            0
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wparam >> 16) & 0xFFFF) as i16 as f32 / 120.0;
+            ctx.st.scroll_y = (ctx.st.scroll_y - delta * 42.0).clamp(0.0, ctx.st.max_scroll);
+            ctx.invalidate();
+            0
+        }
+        WM_CHAR => {
+            if let Some(ch) = char::from_u32(wparam as u32) {
+                ctx.handle_char(ch);
+            }
+            0
+        }
+        WM_KEYDOWN => {
+            ctx.handle_keydown(wparam as u16);
+            0
+        }
+        WM_SETTINGCHANGE => {
+            if ctx.st.settings.theme_mode == "system" {
+                ctx.st.refresh_theme();
+                ctx.apply_dwm_caption();
+                ctx.invalidate();
+            }
+            0
+        }
+        WM_TIMER => {
+            if wparam == TIMER_ANIM {
+                let mut redraw = false;
+                if ctx.st.home_pulse > 0.0 {
+                    ctx.st.home_pulse = (ctx.st.home_pulse - 0.14).max(0.0);
+                    redraw = true;
+                }
+                if ctx.st.tab == Tab::Voice
+                    && ctx.st.settings.module_enabled("voice")
+                    && !ctx.st.mic_muted
+                {
+                    let lvl = events::get_mic_level();
+                    ctx.st.mic_level_smooth = ctx.st.mic_level_smooth * 0.65 + lvl * 0.35;
+                    for i in 0..12 {
+                        let env = ((i as f32 + 0.5) / 12.0 * std::f32::consts::PI).sin();
+                        let target = ctx.st.mic_level_smooth * env;
+                        ctx.st.meter_bars[i] = ctx.st.meter_bars[i] * 0.6 + target * 0.4;
+                    }
+                    redraw = true;
+                }
+                if redraw {
+                    ctx.invalidate();
+                } else {
+                    ctx.sync_anim_timer();
+                }
+            } else if wparam == TIMER_TOAST {
+                let _ = KillTimer(hwnd, TIMER_TOAST);
+                ctx.st.toast = None;
+                ctx.invalidate();
+            } else if wparam == TIMER_VOICE_RESET {
+                let _ = KillTimer(hwnd, TIMER_VOICE_RESET);
+                if ctx.st.voice_status == "Completed" || ctx.st.voice_status == "Unknown" {
+                    ctx.st.voice_status = "Listening".to_string();
+                }
+                ctx.invalidate();
+            } else if wparam == TIMER_QR_POLL {
+                let (state, message) = scrcpy::sc_qr_status();
+                ctx.st.mirror_qr_state = state.clone();
+                ctx.st.mirror_qr_msg = message;
+                if state == "done" || state == "error" || state == "idle" {
+                    let _ = KillTimer(hwnd, TIMER_QR_POLL);
+                    if state == "done" {
+                        ctx.st.mirror_qr = None;
+                        ctx.refresh_devices();
+                        ctx.show_toast("Phone paired wirelessly");
+                    }
+                }
+                ctx.invalidate();
+            }
+            0
+        }
+        WM_APP_UI_EVENT => {
+            ctx.drain_events();
+            0
+        }
+        WM_APP_ASYNC_DONE => {
+            ctx.drain_async();
+            0
+        }
+        WM_APP_SHOW_SETTINGS => {
+            ctx.handle_show_from_tray();
+            0
+        }
+        WM_APP_TRAY => {
+            let ev = (lparam & 0xFFFF) as u32;
+            if ev == WM_LBUTTONUP {
+                ctx.handle_show_from_tray();
+            } else if ev == WM_RBUTTONUP {
+                ctx.show_tray_menu();
+            }
+            0
+        }
+        WM_CLOSE => {
+            if ctx.verify_dir.is_some() {
+                DestroyWindow(hwnd);
+            } else {
+                hide_to_tray(hwnd as isize);
+            }
+            0
+        }
+        WM_DESTROY => {
+            ctx.remove_tray_icon();
+            PostQuitMessage(0);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}

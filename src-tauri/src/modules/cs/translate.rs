@@ -207,7 +207,7 @@ pub async fn translate_chunk(
             let c = client.clone();
             let s = txt.clone();
             let lang = tl.to_string();
-            handles.push(tauri::async_runtime::spawn(async move {
+            handles.push(crate::runtime::spawn(async move {
                 (u_idx, translate_single_resilient(&c, &s, &lang).await)
             }));
         }
@@ -275,7 +275,7 @@ pub async fn translate_unique_lines(
                 indices.iter().map(|&i| unique_texts[i].clone()).collect();
             let lang = tl.to_string();
 
-            handles.push(tauri::async_runtime::spawn(async move {
+            handles.push(crate::runtime::spawn(async move {
                 translate_chunk(&c, &indices, &batch_texts, &lang).await
             }));
         }

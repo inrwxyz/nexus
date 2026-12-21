@@ -1,17 +1,14 @@
-# Rust & Tauri build targets
+# Rust build targets
 target/
 src-tauri/target/
 mirror-engine/target/
-src-tauri/gen/
-dist/
 test-output/
 coverage/
-.vite/
-.vitest/
-*.tsbuildinfo
 
-# Local installer copies
+# Local installer copies & build outputs
+dist/
 Nexus_*_x64*
+Nexus-*-Setup.exe
 
 # Android build targets & caches
 .gradle/
@@ -21,15 +18,12 @@ NexusCompanion/.gradle/
 NexusCompanion/.cxx/
 NexusCompanion/build/
 NexusCompanion/app/build/
+NexusCompanion/.kotlin/
+NexusCompanion/app/release/
 NexusCompanion/local.properties
 *.apk
 *.aab
-
-# Node dependencies & logs
-node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
+NexusCompanion.apk
 
 # Secrets, keys & local runtime settings
 .env
@@ -44,15 +38,13 @@ keystore.properties
 NexusCompanion/keystore.properties
 NexusCompanion/release.jks
 nexus-settings.json
+phone_wallpaper.dat
+wireless_device.json
+*wireless_device.json
 *.log
 *.tmp
 *.bak
 *.rs.bk
-
-# Android & release intermediates
-NexusCompanion/.kotlin/
-NexusCompanion/app/release/
-NexusCompanion.apk
 
 # Temporary / audio cache
 models/
@@ -64,6 +56,7 @@ models/
 # Windows OS metadata
 Thumbs.db
 Desktop.ini
+desktop.ini
 $RECYCLE.BIN/
 *.pdb
 *.dmp
@@ -75,10 +68,6 @@ $RECYCLE.BIN/
 *.swp
 *.swo
 .DS_Store
-
-# Local phone pairing data (private IP / device model)
-wireless_device.json
-*wireless_device.json
 
 # Local agent instructions (never push to public GitHub)
 AGENTS.md

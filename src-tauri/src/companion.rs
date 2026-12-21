@@ -6,10 +6,8 @@
 use std::io::Write;
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-
-use tauri::{AppHandle, Emitter};
 
 use crate::app_launcher::{scan_apps, App};
 use crate::settings::{save_settings, AuraSettings};
@@ -50,6 +48,13 @@ fn get_cached_wallpaper() -> Option<String> {
     g.clone()
 }
 
+pub fn get_cached_wallpaper_bytes() -> Option<Vec<u8>> {
+    use base64::Engine;
+    let data_url = get_cached_wallpaper()?;
+    let (_, b64) = data_url.split_once(";base64,")?;
+    base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()
+}
+
 fn set_cached_wallpaper(data_url: Option<String>) {
     *PHONE_WALLPAPER.lock().unwrap_or_else(|e| e.into_inner()) = data_url.clone();
     if let Some(p) = wallpaper_cache_path() {
@@ -64,32 +69,8 @@ fn set_cached_wallpaper(data_url: Option<String>) {
     }
 }
 
-fn app_handle_slot() -> &'static Mutex<Option<AppHandle>> {
-    static APP: OnceLock<Mutex<Option<AppHandle>>> = OnceLock::new();
-    APP.get_or_init(|| Mutex::new(None))
-}
-
-pub fn set_app_handle(app: AppHandle) {
-    *app_handle_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(app);
-}
-
-pub fn get_app_handle() -> Option<AppHandle> {
-    app_handle_slot().lock().unwrap_or_else(|e| e.into_inner()).clone()
-}
-
-pub fn emit_pairing_changed(s: &AuraSettings) {
-    if let Some(app) = app_handle_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        let paired = s.companion.auth_token.is_some();
-        let _ = app.emit(
-            "companion-pairing-changed",
-            serde_json::json!({
-                "paired": paired,
-                "device": s.companion.paired_device,
-                "wallpaper": if paired { get_cached_wallpaper() } else { None },
-                "remote_terminal": s.module_enabled("companion") && s.companion.remote_terminal,
-            }),
-        );
-    }
+pub fn emit_pairing_changed(_s: &AuraSettings) {
+    crate::events::emit_companion_pairing_changed();
 }
 
 pub fn get_last_phone_ip() -> Option<String> {
@@ -249,6 +230,31 @@ pub fn pairing_info(s: &AuraSettings) -> serde_json::Value {
         "device": s.companion.paired_device,
         "wallpaper": if paired { get_cached_wallpaper() } else { None },
     })
+}
+
+/// Generates a fresh one-time pairing code + QR matrix for native Direct2D rendering.
+pub fn generate_pairing_qr_matrix(s: &mut AuraSettings) -> Option<(usize, Vec<bool>)> {
+    if s.companion.auth_token.is_some() {
+        return None;
+    }
+    let key = new_key();
+    s.companion.pairing_code = Some(key.clone());
+    save_settings(s);
+    let data = format!(
+        "http://{}:{}|{}|{}",
+        local_ip(),
+        HTTP_PORT,
+        key,
+        UDP_PORT
+    );
+    let code = qrcode::QrCode::new(data.as_bytes()).ok()?;
+    let w = code.width();
+    let bits = code
+        .to_colors()
+        .into_iter()
+        .map(|c| c == qrcode::Color::Dark)
+        .collect();
+    Some((w, bits))
 }
 
 /// Generates a fresh one-time pairing code + QR SVG on explicit user click.

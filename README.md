@@ -2,76 +2,83 @@
 
 <div align="center">
   <img src="assets/logo-512-clean.png" width="96" height="96" alt="Nexus Logo" />
-  <p>Lightweight Windows desktop assistant and phone companion built with Rust, Tauri v2, and Kotlin.</p>
+  <p>Windows desktop assistant and Android phone companion built with Rust, Win32 Direct2D/DirectWrite, and Kotlin.</p>
 </div>
 
 ---
 
 ## Overview
 
-Nexus is a lightweight Windows desktop companion offering ambient voice automation, Circle to Search, screen mirroring, phone clipboard sync, and a wireless trackpad with a modular 4-pillar setup (`Voice`, `Circle to Search`, `Phone Link`, `Screen Mirror`).
+Nexus combines local Windows controls, voice automation, Circle to Search, Phone Link, and ADB screen mirroring inside a native Direct2D desktop app (no WebView2 runtime required) with `Dark`, `Light`, and `System` themes.
 
 ## Features
 
 - **Voice Automation**:
-  - Speech-to-text via Google's **unofficial Chromium Speech Recognition v2** endpoint + offline wake-word detection (`Hey Nexus` [default], `Jarvis`, `Hey Nova`).
-  - Voice-band speech gate (`300–3400 Hz`) and Core Audio screen-speaker bleed suppression so desk noise and screen audio do not trigger false detections.
-  - Multi-command chaining (`"Hey Nexus, open Claude and Spotify and Antigravity"`, `"open Discord and next"`) with continuous capture while speaking and verb inheritance across targets.
-  - Media controls for Spotify (including Top Result green Play button UIA trigger) and YouTube via Windows SMTC (play, pause, next, previous).
-  - Offline Chromium/Firefox browser profile switching, browser-first `search ...` routing, positional/count tab commands, foreground-aware scrolling, system volume, per-app mixer, screen brightness, screenshot capture, window controls, and app launching.
-  - Timed power actions (`Shutdown in 10 minutes`, `Restart in 5 minutes`, `Cancel Shutdown`; default 5s grace timer).
-  - **Speech Recognition & Privacy Notice:** Speech-to-text uses Google's **unofficial/experimental Chromium v2 speech endpoint** (with **no official guarantee or SLA**). When the Voice module is enabled, audio after speech-gate checks is sent for transcription. If you prefer not to transmit voice audio externally, leave Voice disabled or mute the microphone at any time.
-- **Phone Link (Nexus Companion)**:
-  - 120Hz UDP trackpad (starts **Off** by default on launch; lock/unlock mode included) and PC-to-phone audio streaming.
-  - Background Phone Clipboard Sync (text, links, and screenshots).
-  - Remote power controls (Wake-on-LAN, Sleep, Lock, Restart, and confirmation-gated Shut Down) + on-demand QR pairing with instant unpair sync.
-- **Opt-In Remote Terminal (Security Policy)**:
-  - **Disabled by default.** Enabling **Remote Terminal Access** on PC requires reading and explicitly checking the security policy dialog.
-  - Grants the paired phone Windows PowerShell execution in the Command tab (only shown when enabled on PC; pressing Back or Exit closes the session).
-  - **User Responsibility Policy:** This tool is provided strictly as-is with **no warranty or guarantee**. Enabling or running commands via Remote Terminal can modify or delete files or system state; all usage and consequences are solely the user's responsibility.
-- **Circle to Search**:
-  - Offline screen region OCR via Windows OCR (for installed Windows OCR languages), in-place or web Google Translate, Visual Lens search, and WASAPI music recognition.
-- **Inex Island Integration & Screen Mirror**:
-  - Named pipe IPC (`\\.\pipe\InexIslandNexus`) for status & timers, plus native **Nexus Screen Mirror** (wired USB, QR pairing, and persistent `:5555` wireless ADB streaming decoded via Windows Media Foundation + Direct3D 11 native window with `cpal` WASAPI audio and live screen-off/audio controls).
+  - Wake-word triggers: `Hey Nexus` (default), `Jarvis`, and `Hey Nova`.
+  - Voice-band speech filtering (`300–3400 Hz`) and Core Audio speaker-bleed checks to reduce accidental triggers.
+  - Multi-command chaining (`"Hey Nexus, open Chrome and Spotify"`) with verb inheritance (`open`, `close`, `minimize`, `maximize`, `focus`).
+  - Media controls for Spotify and YouTube via Windows SMTC, offline Chromium/Firefox browser profile launching, browser-first `search ...` routing, tab shortcuts, foreground-aware scrolling, volume/brightness, screenshots, and timed power actions.
+  - **Speech Recognition & Privacy Notice:** Speech-to-text uses Google's **unofficial Chromium v2 speech endpoint** (with no official SLA or guarantee). When Voice Command is enabled, captured speech after gating checks is sent for transcription. Leave Voice disabled or mute the microphone at any time if you do not want audio sent externally.
+- **Circle to Search (Native Direct2D Overlay)**:
+  - Active-monitor freeze overlay with freehand lasso selection, draggable tool rail, offline Windows OCR, in-place or web Google Translate, Google Lens visual search, and WASAPI loopback music recognition.
+- **Phone Link (`NexusCompanion` Android App)**:
+  - Local Wi-Fi QR pairing with instant unpair sync and synced phone wallpaper preview.
+  - Wireless UDP trackpad, keyboard relay, background clipboard sync (text, links, images), PC-to-phone audio, and remote power controls.
+  - **Opt-In Remote Terminal (Disabled by Default):** Requires explicitly acknowledging the security policy dialog on PC. Grants the paired phone Windows PowerShell access over local Wi-Fi. Provided as-is with no warranty; all commands and consequences are solely the user's responsibility.
+- **Screen Mirror**:
+  - Wired USB, wireless QR pairing, and persistent `:5555` Wi-Fi ADB streaming decoded with Windows Media Foundation + Direct3D 11 native window and WASAPI audio (`cpal`).
+- **Inex Island Bridge & Updates**:
+  - Named pipe bridge (`\\.\pipe\InexIslandNexus`) for Voice and Phone Link status when Inex Island is installed.
+  - Login autostart via Windows Registry (`Run` + `StartupApproved\Run`) and GitHub Releases update check.
 
 ## Project Structure
 
-```
+```text
 nexus/
-├── mirror-engine/           # Native Rust ADB client, wireless manager & device mirror stream
-├── src-tauri/src/           # Rust backend & Tauri v2 modules
-│   ├── executor/            # Command parser, timers, window & media actions
-│   ├── browser.rs           # Offline Chromium/Firefox profile discovery, launch & tab shortcuts
-│   ├── trackpad/            # UDP trackpad & mouse/keyboard injection
-│   ├── pill/                # Ambient floating status pill & Win32 renderer
-│   ├── modules/             # Circle to Search (cs/) & native D3D11/MF Screen Mirror (mirror*)
-│   ├── clipboard_sync.rs    # Phone-to-PC text/link/image clipboard sync
-│   ├── remote_terminal.rs   # Opt-in gated PowerShell companion endpoint
-│   └── companion.rs         # Pairing, auth, audio & companion HTTP router
-├── NexusCompanion/app/      # Kotlin + Compose Android companion app
-├── styles-parts/            # Base theme & layout CSS modules
-└── ui/                      # Vite 8 + Strict TypeScript desktop settings & overlay UI (ui/js/)
+├── mirror-engine/       # Rust ADB client, wireless pairing, and mirror stream engine
+├── src-tauri/src/       # Native Rust backend and Direct2D desktop app
+│   ├── ui/              # Win32 frameless window, tray icon, 7-tab Direct2D UI & 3 themes
+│   ├── modules/         # Circle to Search (cs/ + native overlay_ui.rs) & D3D11/MF Screen Mirror
+│   ├── executor/        # Command parser, chaining, timers, media & window actions
+│   ├── trackpad/        # UDP trackpad listener and input injection
+│   ├── pill/            # Floating Win32 status pill
+│   ├── companion.rs     # Pairing, auth, wallpaper cache & HTTP router
+│   ├── events.rs        # Native UI event bus and live mic level meter state
+│   ├── runtime.rs       # Shared Tokio runtime
+│   └── updater.rs       # GitHub Releases version check
+├── scripts/nexus.nsi    # NSIS Modern UI 2 installer script
+└── NexusCompanion/      # Kotlin + Jetpack Compose Android companion app
 ```
-
-## Highlights (v2.0.8)
-
-- **Streamlined Voice Command & Multi-Command Chains:** Replaced legacy wake words with `Hey Nexus` (default), `Jarvis`, and `Hey Nova`; added voice-band filtering + screen-speaker bleed gating, and continuous multi-command execution with verb inheritance.
-- **Removed Nexus Share:** Removed PC <-> Phone file-transfer components cleanly across the desktop and Android companion apps.
-- **Offline Browser Profile Switching & Focused Automation:** Added Chromium (`Local State`) / Firefox (`profiles.ini`) profile discovery with startup-picker bypass, browser-first default `search ...` routing, positional/count tab shortcuts, foreground-aware scrolling, `%20` URI query encoding, and Spotify Top Result Play UIA targeting.
-- **Refreshed Nexus Branding & Companion Icons:** Applied the updated monochrome Nexus logo across desktop UI, window/tray/installer icons, and Android `NexusCompanion` Material You UI.
 
 ## Build
 
-### PC (Windows)
-```bash
-npm run build
+### Windows (Rust + NSIS)
+```powershell
+cargo build --release --manifest-path src-tauri/Cargo.toml
+makensis scripts/nexus.nsi
+```
+
+### Tests & Lint
+```powershell
+cargo test --manifest-path mirror-engine/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path mirror-engine/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
 ### Android Companion
-```bash
+```powershell
 cd NexusCompanion
 ./gradlew assembleRelease
 ```
+
+## Changes in v2.1.0
+
+- Replaced Tauri v2 and WebView2 with a native Win32 + Direct2D/DirectWrite desktop UI across all 7 tabs (`Voice`, `Commands`, `Circle to Search`, `Phone Link`, `Screen Mirror`, `System`, `About`) with `Dark`, `Light`, and `System` theme modes.
+- Ported the Circle to Search fullscreen overlay to Direct2D (`overlay_ui.rs`), fixing `rgb()`/`rgba()` background color parsing for in-place translation.
+- Added synced phone wallpaper preview inside Phone Link, live `cpal` mic input meter in Voice, and native Screen Mirror/QR controls.
+- Removed obsolete frontend assets (`ui/`, `styles-parts/`, `package.json`, Vite/Vitest configs, `tauri.conf.json`) and switched packaging to NSIS Modern UI 2 (`scripts/nexus.nsi`).
+- Replaced `tauri-plugin-updater` and `tauri-plugin-single-instance` with a Win32 single-instance mutex, `Shell_NotifyIconW` tray menu, and a GitHub Releases update check (`updater.rs`).
 
 ## License
 

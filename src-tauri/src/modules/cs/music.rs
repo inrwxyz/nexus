@@ -3,8 +3,6 @@
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use tauri::AppHandle;
-
 use super::shazam::MusicRecognitionResult;
 use super::{browser, hide_and_destroy_overlay, shazam, url_encode_query};
 
@@ -31,7 +29,7 @@ pub(crate) fn destroy_music_pill() {
 }
 
 async fn run_desktop_music_detection() -> MusicRecognitionResult {
-    let audio = match tauri::async_runtime::spawn_blocking(shazam::capture_system_audio_4s)
+    let audio = match crate::runtime::spawn_blocking(shazam::capture_system_audio_4s)
         .await
         .map_err(|e| format!("Audio capture worker error: {e}"))
         .and_then(|r| r)
@@ -59,7 +57,7 @@ async fn run_desktop_music_detection() -> MusicRecognitionResult {
             None
         };
 
-        let mut res = match tauri::async_runtime::spawn_blocking(move || {
+        let mut res = match crate::runtime::spawn_blocking(move || {
             shazam::build_shazam_signature(&samples_full)
         })
         .await
@@ -89,7 +87,7 @@ async fn run_desktop_music_detection() -> MusicRecognitionResult {
         if !res.found {
             if let Some(tail) = tail_slice {
                 let tail_ms = ((tail.len() as f64 / 16000.0) * 1000.0).round() as u64;
-                if let Ok(uri2) = tauri::async_runtime::spawn_blocking(move || {
+                if let Ok(uri2) = crate::runtime::spawn_blocking(move || {
                     shazam::build_shazam_signature(&tail)
                 })
                 .await
@@ -117,7 +115,7 @@ async fn run_desktop_music_detection() -> MusicRecognitionResult {
 
     if !result.found {
         if let Some((title, artist)) =
-            tauri::async_runtime::spawn_blocking(shazam::query_active_smtc_track)
+            crate::runtime::spawn_blocking(shazam::query_active_smtc_track)
                 .await
                 .unwrap_or(None)
         {
@@ -146,14 +144,14 @@ async fn run_desktop_music_detection() -> MusicRecognitionResult {
     result
 }
 
-pub(crate) async fn recognize_desktop_music_impl(app: AppHandle) -> Result<MusicRecognitionResult, String> {
-    hide_and_destroy_overlay(&app);
+pub(crate) async fn recognize_desktop_music_impl() -> Result<MusicRecognitionResult, String> {
+    hide_and_destroy_overlay();
 
     let pill = music_pill();
     pill.show_speech("Listening for music…");
 
-    tauri::async_runtime::spawn(async move {
-        let _ = tauri::async_runtime::spawn_blocking(|| {
+    crate::runtime::spawn(async move {
+        let _ = crate::runtime::spawn_blocking(|| {
             std::thread::sleep(Duration::from_millis(240));
         })
         .await;

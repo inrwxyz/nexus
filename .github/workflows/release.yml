@@ -15,26 +15,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: 'npm'
-
-      - name: Install frontend dependencies
-        shell: pwsh
-        run: |
-          for ($attempt = 1; $attempt -le 3; $attempt++) {
-            npm ci --no-audit --no-fund --prefer-offline --fetch-timeout=30000 --fetch-retries=3 --fetch-retry-mintimeout=2000 --fetch-retry-maxtimeout=15000
-            if ($LASTEXITCODE -eq 0) { exit 0 }
-            if ($attempt -lt 3) {
-              Write-Warning "npm ci attempt $attempt failed; retrying in 5s..."
-              if (Test-Path node_modules) { Remove-Item -Recurse -Force node_modules }
-              Start-Sleep -Seconds 5
-            }
-          }
-          exit 1
-
       - name: Setup Java 17
         uses: actions/setup-java@v5
         with:
@@ -78,49 +58,58 @@ jobs:
             mirror-engine
             src-tauri
 
-      - name: TypeScript Check, Unit Tests & Rust Verification
+      - name: Verify Rust Tests & Clippy
         run: |
-          npm run typecheck
-          npm test
-          npm run build:frontend
           cargo clippy --manifest-path mirror-engine/Cargo.toml --all-targets -- -D warnings
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
           cargo test --manifest-path mirror-engine/Cargo.toml
           cargo test --manifest-path src-tauri/Cargo.toml
 
-      - name: Build Tauri Application
-        uses: tauri-apps/tauri-action@v0
+      - name: Build Release Binary & NSIS Installer
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           NEXUS_STT_KEY: ${{ secrets.NEXUS_STT_KEY }}
-        with:
-          retryAttempts: 2
-          tagName: v__VERSION__
-          releaseName: 'Nexus v__VERSION__'
-          releaseBody: |
-            ## Nexus v__VERSION__
-
-            ### Downloads:
-            - **Windows Installer:** `Nexus___VERSION___x64-setup.exe` (or `.msi`)
-            - **Android Companion App:** `NexusCompanion.apk`
-
-            ### Highlights:
-            - **Zero False-Trigger Voice Gate (Zero Polling Loops)**: Added voice-band speech filter (`300–3400 Hz` biquad + zero-crossing cadence check) and on-demand Core Audio screen-speaker bleed detection so speakers, fans, mouse clicks, and background chatter do not trigger Voice Command.
-            - **Streamlined Wake Words**: Replaced legacy wake phrases with **Hey Nexus** (default), **Jarvis**, and **Hey Nova**, with explicit-greeting prefix enforcement during speaker bleed and casual chatter.
-            - **Continuous Multi-Command Chains**: Extended capture tolerance while speaking long command lists (`"open Claude and Spotify and Antigravity"`), added verb inheritance (`open` / `close` / `minimize` / `maximize` / `focus`), and enforced word-boundary media/transport matching so non-media verbs never misfire.
-            - **Clean Removal of Nexus Share**: Removed `nexus_share` and `NexusCompanion` Share screens/services across desktop and Android while keeping Phone Link trackpad, keyboard relay, wallpaper sync, clipboard sync, and unified notification intact.
-            - **Offline Multi-Browser Profiles & Browser-First Search (`browser.rs`, `app_launcher.rs`, `chain.rs`)**: Reads Chromium (`Chrome`, `Edge`, `Brave`, `Vivaldi`, `Arc`, `Thorium`) `Local State` and Gecko (`Firefox`, `Waterfox`) `profiles.ini` profiles locally without AI keys, auto-selects the first profile when none is named to bypass startup profile pickers, matches spoken profile names fuzzily (`GG`, `don't open it`, `ai jaht`), and routes unqualified `search ...` commands directly to the browser instead of Spotify.
-            - **Focused Scroll, Positional Tab Controls & Spotify Top Result Play (`input.rs`, `browser.rs`, `spotify.rs`, `wake_word.rs`)**: Routes mouse-wheel scrolling to the foreground app's content area even when the cursor rests elsewhere, supports closing/switching tabs by index or count from start/end (`close first tab`, `close last 4 tabs`, `switch to second tab`), prioritizes Spotify's Top Result green Play button via UIA, and uses `%20` URI space encoding instead of `+`.
-            - *Notice:* Speech-to-text uses Google's unofficial Chromium v2 speech endpoint (see README for details & privacy notice).
-          releaseDraft: false
-          prerelease: false
-
-      - name: Upload Android Companion APK
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: cmd
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python .github/scripts/upload_apk.py
+          cargo build --release --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $makensis -and (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
+            $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          if (-not $makensis) {
+            choco install nsis -y --no-progress
+            $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          $ver = '${{ github.ref_name }}'.TrimStart('v')
+          if (-not $ver) { $ver = '2.1.0' }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $outExe = Join-Path $PWD "dist\Nexus-$ver-Setup.exe"
+          & $makensis "/DOUTFILE=$outExe" "scripts\nexus.nsi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $ver = $tag.TrimStart('v')
+          $setup = "dist\Nexus-$ver-Setup.exe"
+          $notes = @'
+          ## Nexus __TAG__
+
+          ### Downloads
+          - **Windows Installer:** `Nexus-__VER__-Setup.exe` (native Win32 + Direct2D, no WebView2 required)
+          - **Android Companion App:** `NexusCompanion.apk`
+
+          ### Changes
+          - Replaced Tauri v2 and WebView2 with a native Win32 + Direct2D/DirectWrite desktop UI (`Dark`, `Light`, `System` themes).
+          - Ported the Circle to Search fullscreen overlay to Direct2D and fixed `rgb()`/`rgba()` background color parsing for in-place translation.
+          - Added synced phone wallpaper preview in Phone Link, responsive live mic meter in Voice, and native Screen Mirror/QR controls.
+          - Switched Windows packaging to NSIS Modern UI 2 (`scripts/nexus.nsi`).
+          - Replaced `tauri-plugin-updater` and `tauri-plugin-single-instance` with a Win32 mutex, tray menu, and GitHub Releases version check.
+          - *Notice:* Voice speech-to-text uses Google's unofficial Chromium v2 speech endpoint (see README for privacy notice).
+          '@
+          $notes = $notes.Replace('__TAG__', $tag).Replace('__VER__', $ver)
+          gh release create $tag $setup NexusCompanion.apk --title "Nexus $tag" --notes $notes
