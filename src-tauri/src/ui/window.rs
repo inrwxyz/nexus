@@ -40,7 +40,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
     WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW,
-    WS_OVERLAPPEDWINDOW,
+    WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW,
 };
 
 use crate::companion;
@@ -68,10 +68,10 @@ const MENU_QUIT: usize = 1003;
 
 const WM_APP_ASYNC_DONE: u32 = WM_APP_REPAINT + 1;
 
-const MIN_W: f32 = 660.0;
-const MIN_H: f32 = 480.0;
-const DEFAULT_W: f32 = 800.0;
-const DEFAULT_H: f32 = 640.0;
+const MIN_W: f32 = 900.0;
+const MIN_H: f32 = 720.0;
+const DEFAULT_W: f32 = 940.0;
+const DEFAULT_H: f32 = 760.0;
 
 enum AsyncMsg {
     Devices(Result<Vec<nexus_mirror_engine::DeviceInfo>, String>),
@@ -161,9 +161,27 @@ impl WindowCtx {
     }
 
     fn apply_dwm_caption(&self) {
+        use std::ffi::c_void;
+        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
+
+        #[repr(C)]
+        struct AccentPolicy {
+            accent_state: u32,
+            accent_flags: u32,
+            gradient_color: u32,
+            animation_id: u32,
+        }
+        #[repr(C)]
+        struct WindowCompositionAttribData {
+            attrib: u32,
+            pv_data: *mut c_void,
+            cb_data: usize,
+        }
+        type SetWcaFn = unsafe extern "system" fn(HWND, *mut WindowCompositionAttribData) -> i32;
+
         let dark: i32 = if self.st.theme.is_light { 0 } else { 1 };
-        let no_round: i32 = 1; // DWMWCP_DONOTROUND — sharp square corners matching FOLIO
-        let border_none: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE — kills Windows 11 white border
+        let no_round: i32 = 1; // DWMWCP_DONOTROUND keeps sharp square outer corners.
+        let border_none: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE removes the OS white outline.
         unsafe {
             let _ = DwmSetWindowAttribute(
                 self.hwnd as _,
@@ -183,6 +201,27 @@ impl WindowCtx {
                 &border_none as *const u32 as *const _,
                 std::mem::size_of::<u32>() as u32,
             );
+            // Apply SWCA acrylic blur without frame extension so custom frames keep clean bounds.
+            let hmod = LoadLibraryA(c"user32.dll".as_ptr().cast());
+            if !hmod.is_null() {
+                if let Some(proc_addr) =
+                    GetProcAddress(hmod, c"SetWindowCompositionAttribute".as_ptr().cast())
+                {
+                    let set_wca: SetWcaFn = std::mem::transmute::<_, SetWcaFn>(proc_addr);
+                    let mut policy = AccentPolicy {
+                        accent_state: 4, // ACCENT_ENABLE_ACRYLICBLURBEHIND
+                        accent_flags: 0,
+                        gradient_color: self.st.theme.swca_gradient_color(),
+                        animation_id: 0,
+                    };
+                    let mut data = WindowCompositionAttribData {
+                        attrib: 19, // WCA_ACCENT_POLICY
+                        pv_data: &mut policy as *mut _ as *mut c_void,
+                        cb_data: std::mem::size_of::<AccentPolicy>(),
+                    };
+                    let _ = set_wca(self.hwnd as _, &mut data);
+                }
+            }
         }
     }
 
@@ -1148,7 +1187,7 @@ pub fn run_native_ui(
         let wy = ((sh - wh) / 2).max(20);
 
         let hwnd = CreateWindowExW(
-            WS_EX_APPWINDOW,
+            WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP,
             cls.as_ptr(),
             title.as_ptr(),
             WS_OVERLAPPEDWINDOW,

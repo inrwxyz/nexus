@@ -81,7 +81,7 @@ jobs:
             $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
           }
           $ver = '${{ github.ref_name }}'.TrimStart('v')
-          if (-not $ver) { $ver = '2.1.0' }
+          if (-not $ver) { $ver = '2.1.1' }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $outExe = Join-Path $PWD "dist\Nexus-$ver-Setup.exe"
           & $makensis "/DOUTFILE=$outExe" "scripts\nexus.nsi"
@@ -100,17 +100,17 @@ jobs:
           ## Nexus __TAG__
 
           ### Downloads
-          - **Windows Installer:** `Nexus-__VER__-Setup.exe` (native Win32 + Direct2D, no WebView2 required)
+          - **Windows Installer:** `Nexus-__VER__-Setup.exe` (native Win32 + Direct2D/DirectComposition, no WebView2 required)
           - **Android Companion App:** `NexusCompanion.apk`
 
           ### Changes
-          - Replaced Tauri v2 and WebView2 with a native Win32 + Direct2D/DirectWrite desktop UI (`Dark`, `Light`, `System` themes).
-          - Ported the Circle to Search fullscreen overlay to Direct2D and fixed `rgb()`/`rgba()` background color parsing for in-place translation.
-          - Added synced phone wallpaper preview in Phone Link, responsive live mic meter in Voice, and native Screen Mirror/QR controls.
-          - Switched Windows packaging to NSIS Modern UI 2 (`scripts/nexus.nsi`) with exclusive first-install brightness backend detection (`Wmi`, `Ddc`, `Gamma`).
-          - Added pure-Rust Windows UI Automation browser tab control (`browser_tabs.rs`) for named tabs, middle tab, numbered tabs, and reverse-order range closing, plus single-window multi-tab search batching (`browser_batch.rs`).
-          - Restored snappy wake word detection with a non-blocking wake STT worker (`NexusWakeStt`), tuned ambient noise gating, and speaker-bleed prefix guards.
-          - Implemented verified in-app auto-updates (GitHub Releases installer download with Windows CNG SHA-256 verification and automatic launch).
+          - Migrated the desktop UI renderer from `ID2D1HwndRenderTarget` to D3D11 + DXGI composition swap chain + DirectComposition (`ID2D1DeviceContext`) with WARP fallback and premultiplied transparency.
+          - Added Windows acrylic backdrop blur (`SetWindowCompositionAttribute` with `ACCENT_ENABLE_ACRYLICBLURBEHIND`) while keeping sharp 90-degree window corners (`DWMWCP_DONOTROUND`) and `WS_EX_NOREDIRECTIONBITMAP`.
+          - Updated `Dark` and `Light` themes to monochrome frosted palettes with higher Light-mode surface opacity and darker text colors for readability over dark wallpapers.
+          - Increased window size to `940x760` default (`900x720` minimum) and reduced top bar height to `36px` so rows fit without scrolling.
+          - Replaced top bar icons with vector strokes and hover tooltips, centered the `Nexus · <Tab>` label, and moved `Commands` between `System` and `About`.
+          - Simplified setting rows by removing redundant subtitles (keeping `Commands` examples, `Screen Mirror` status text, and `Reset App` confirmation prompt) and cleaned up the bottom status bar.
+          - Added unit tests for theme palettes/contrast and tab order in `src-tauri/src/ui/theme.rs` and `src-tauri/src/ui/state.rs`.
           - *Notice:* Voice speech-to-text uses Google's unofficial Chromium v2 speech endpoint (see README for privacy notice).
           '@
           $notes = $notes.Replace('__TAG__', $tag).Replace('__VER__', $ver)

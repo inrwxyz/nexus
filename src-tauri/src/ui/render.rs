@@ -72,26 +72,47 @@ pub fn draw(d2d: &mut D2d, st: &mut UiState, win_w: f32, win_h: f32) {
         let tw = (d2d.measure_text_w(&msg, 12.0, false) + 28.0).clamp(96.0, 420.0);
         let tx = (win_w - tw) * 0.5;
         let ty = win_h - BOT_BAR_H - 38.0;
-        d2d.fill_rounded(tx, ty, tw, 28.0, 2.0, t.surface_bg);
-        d2d.stroke_rounded(tx, ty, tw, 28.0, 2.0, t.accent.with_alpha(0.35), 1.0);
+        d2d.fill_rounded(tx, ty, tw, 28.0, 2.0, t.accent_tint.with_alpha(0.92));
+        d2d.stroke_rounded(tx, ty, tw, 28.0, 2.0, t.divider, 1.0);
         d2d.draw_text(&msg, tx, ty, tw, 28.0, 11.5, t.text_bright, false, TextAlign::Center, true);
     }
 
-    // Subtle 1px outer frame only on light mode or unfocused clarity
-    if t.is_light {
-        d2d.stroke_rect(0.0, 0.0, win_w, win_h, Rgba::rgba(0, 0, 0, 28), 1.0);
-    }
+    // Hover tooltip for topbar tab icons (drawn above clipped body)
+    draw_topbar_tooltip(d2d, st, win_w);
+
+    // Crisp 1px outer frame around sharp glass window
+    d2d.stroke_rect(0.0, 0.0, win_w, win_h, t.outer_border, 1.0);
 
     let _ = d2d.end();
+}
+
+fn draw_topbar_tooltip(d2d: &mut D2d, st: &UiState, win_w: f32) {
+    let t = &st.theme;
+    let mut x = 6.0;
+    for tab in Tab::ALL {
+        let r = Rect::new(x, 4.0, 32.0, 28.0);
+        if st.is_hovered(r) {
+            let lbl = tab.title();
+            let tw = (d2d.measure_text_w(lbl, 11.0, false) + 16.0).max(48.0);
+            let tx = (r.x + (r.w - tw) * 0.5).clamp(6.0, (win_w - tw - 6.0).max(6.0));
+            let ty = TOP_BAR_H + 4.0;
+            d2d.fill_rounded(tx, ty, tw, 22.0, 2.0, t.accent_tint.with_alpha(0.94));
+            d2d.stroke_rounded(tx, ty, tw, 22.0, 2.0, t.outer_border, 1.0);
+            d2d.draw_text(lbl, tx, ty, tw, 22.0, 11.0, t.text_bright, false, TextAlign::Center, true);
+            break;
+        }
+        x += 35.0;
+    }
 }
 
 fn draw_topbar(d2d: &mut D2d, st: &mut UiState, win_w: f32) {
     let t = st.theme.clone();
     d2d.fill_rect(0.0, 0.0, win_w, TOP_BAR_H, t.top_bg);
+    d2d.draw_line(0.0, TOP_BAR_H - 0.5, win_w, TOP_BAR_H - 0.5, t.divider, 1.0);
 
     let mut x = 6.0;
     for tab in Tab::ALL {
-        let r = Rect::new(x, 4.0, 30.0, 26.0);
+        let r = Rect::new(x, 4.0, 32.0, 28.0);
         let active = st.tab == tab;
         let hov = st.is_hovered(r);
         if active {
@@ -108,79 +129,39 @@ fn draw_topbar(d2d: &mut D2d, st: &mut UiState, win_w: f32) {
         };
         let cx = r.x + r.w * 0.5;
         let cy = r.y + r.h * 0.5;
-        match tab {
-            Tab::Voice => {
-                // Slot 1: Clickable Nexus dual-ring Home emblem (with subtle click pulse)
-                let pulse = 1.0 + 0.16 * (st.home_pulse * std::f32::consts::PI).sin();
-                let rad = 4.6 * pulse;
-                d2d.stroke_circle(cx - 2.6, cy, rad, col, 1.65);
-                d2d.stroke_circle(
-                    cx + 2.6,
-                    cy,
-                    rad,
-                    if active { t.text_muted } else { col },
-                    1.45,
-                );
-            }
-            Tab::Commands => {
-                d2d.draw_line(cx - 5.5, cy - 4.0, cx - 1.5, cy, col, 1.55);
-                d2d.draw_line(cx - 1.5, cy, cx - 5.5, cy + 4.0, col, 1.55);
-                d2d.draw_line(cx + 0.5, cy + 4.5, cx + 6.0, cy + 4.5, col, 1.55);
-            }
-            Tab::Search => {
-                d2d.stroke_circle(cx - 1.4, cy - 1.4, 4.6, col, 1.55);
-                d2d.draw_line(cx + 2.1, cy + 2.1, cx + 5.8, cy + 5.8, col, 1.65);
-            }
-            Tab::Companion => {
-                d2d.stroke_rounded(cx - 4.5, cy - 7.0, 9.0, 14.0, 1.8, col, 1.45);
-                d2d.fill_circle(cx, cy + 4.2, 0.9, col);
-            }
-            Tab::Scrcpy => {
-                // Crisp PC monitor + overlapping tiny phone bezel (Screen Mirror)
-                d2d.stroke_rounded(cx - 7.5, cy - 6.0, 12.2, 9.0, 1.3, col, 1.45);
-                d2d.draw_line(cx - 1.4, cy + 3.0, cx - 1.4, cy + 6.0, col, 1.45);
-                d2d.draw_line(cx - 4.6, cy + 6.0, cx + 1.2, cy + 6.0, col, 1.45);
-                d2d.fill_rounded(cx + 2.4, cy - 1.2, 5.4, 8.2, 1.2, if active { t.ctrl_active } else { t.top_bg });
-                d2d.stroke_rounded(cx + 2.6, cy - 1.0, 5.0, 7.8, 1.1, col, 1.35);
-            }
-            Tab::System => {
-                for i in 0..8 {
-                    let a = (i as f32 * 45.0).to_radians();
-                    d2d.draw_line(
-                        cx + a.cos() * 4.2,
-                        cy + a.sin() * 4.2,
-                        cx + a.cos() * 6.4,
-                        cy + a.sin() * 6.4,
-                        col,
-                        1.65,
-                    );
-                }
-                d2d.fill_circle(cx, cy, 4.4, col);
-                d2d.fill_circle(cx, cy, 2.0, if active { t.ctrl_active } else { t.top_bg });
-            }
-            Tab::About => {
-                d2d.stroke_circle(cx, cy, 6.2, col, 1.45);
-                d2d.fill_circle(cx, cy - 2.6, 0.9, col);
-                d2d.draw_line(cx, cy - 0.3, cx, cy + 3.4, col, 1.5);
-            }
-        }
+        draw_tab_icon(d2d, tab, cx, cy, col);
         if active {
-            d2d.fill_rect(r.x + 7.0, r.y + r.h - 1.5, r.w - 14.0, 1.5, t.accent);
+            d2d.fill_rect(r.x + 8.0, r.y + r.h - 2.0, r.w - 16.0, 1.5, t.accent);
         }
         st.push_hit(r, HitAction::Nav(tab));
-        x += 33.0;
+        x += 35.0;
     }
 
-    // Draggable empty space across top bar
-    let ctrl_left = win_w - 108.0;
+    // Draggable empty space + centered window label
+    let ctrl_left = win_w - 114.0;
+    if ctrl_left > x + 120.0 {
+        let mid_txt = format!("Nexus · {}", st.tab.title());
+        d2d.draw_text(
+            &mid_txt,
+            0.0,
+            0.0,
+            win_w,
+            TOP_BAR_H,
+            11.5,
+            t.text_dim,
+            false,
+            TextAlign::Center,
+            true,
+        );
+    }
     if ctrl_left > x {
         st.drag_regions.push(Rect::new(x, 0.0, ctrl_left - x, TOP_BAR_H));
     }
 
     // Window controls (—, □, ×)
-    let min_r = Rect::new(win_w - 108.0, 0.0, 36.0, TOP_BAR_H);
-    let max_r = Rect::new(win_w - 72.0, 0.0, 36.0, TOP_BAR_H);
-    let cls_r = Rect::new(win_w - 36.0, 0.0, 36.0, TOP_BAR_H);
+    let min_r = Rect::new(win_w - 114.0, 0.0, 38.0, TOP_BAR_H);
+    let max_r = Rect::new(win_w - 76.0, 0.0, 38.0, TOP_BAR_H);
+    let cls_r = Rect::new(win_w - 38.0, 0.0, 38.0, TOP_BAR_H);
     if st.is_hovered(min_r) {
         d2d.fill_rect(min_r.x, min_r.y, min_r.w, min_r.h, t.ctrl_hover);
     }
@@ -188,66 +169,172 @@ fn draw_topbar(d2d: &mut D2d, st: &mut UiState, win_w: f32) {
         d2d.fill_rect(max_r.x, max_r.y, max_r.w, max_r.h, t.ctrl_hover);
     }
     if st.is_hovered(cls_r) {
-        d2d.fill_rect(cls_r.x, cls_r.y, cls_r.w, cls_r.h, Rgba::rgb(178, 48, 48));
+        d2d.fill_rect(cls_r.x, cls_r.y, cls_r.w, cls_r.h, Rgba::rgb(196, 43, 28));
     }
-    d2d.draw_line(min_r.x + 13.0, 17.0, min_r.x + 23.0, 17.0, t.text_muted, 1.25);
-    d2d.stroke_rect(max_r.x + 13.0, 12.0, 10.0, 10.0, t.text_muted, 1.2);
+    d2d.draw_line(min_r.x + 14.0, 18.0, min_r.x + 24.0, 18.0, t.text_muted, 1.25);
+    d2d.stroke_rect(max_r.x + 14.0, 13.0, 10.0, 10.0, t.text_muted, 1.2);
     let ccol = if st.is_hovered(cls_r) {
         Rgba::rgb(255, 255, 255)
     } else {
         t.text_muted
     };
-    d2d.draw_line(cls_r.x + 13.0, 12.0, cls_r.x + 23.0, 22.0, ccol, 1.3);
-    d2d.draw_line(cls_r.x + 23.0, 12.0, cls_r.x + 13.0, 22.0, ccol, 1.3);
+    d2d.draw_line(cls_r.x + 14.0, 13.0, cls_r.x + 24.0, 23.0, ccol, 1.25);
+    d2d.draw_line(cls_r.x + 24.0, 13.0, cls_r.x + 14.0, 23.0, ccol, 1.25);
     st.push_hit(min_r, HitAction::WinMinimize);
     st.push_hit(max_r, HitAction::WinMaximize);
     st.push_hit(cls_r, HitAction::WinClose);
 }
 
+fn draw_tab_icon(d2d: &D2d, tab: Tab, cx: f32, cy: f32, col: Rgba) {
+    let sw = 1.4;
+    match tab {
+        Tab::Voice => {
+            // Crisp microphone capsule, U-cradle arc, stem, and base
+            d2d.stroke_rounded(cx - 2.3, cy - 6.6, 4.6, 8.2, 2.3, col, sw);
+            d2d.stroke_arc(
+                (cx - 4.8, cy - 1.2),
+                (cx + 4.8, cy - 1.2),
+                4.8,
+                4.8,
+                false,
+                false,
+                col,
+                sw,
+            );
+            d2d.draw_line(cx, cy + 3.6, cx, cy + 6.4, col, sw);
+            d2d.draw_line(cx - 2.5, cy + 6.4, cx + 2.5, cy + 6.4, col, sw);
+        }
+        Tab::Search => {
+            // Scan-frame corner brackets + centered magnifying glass
+            let o = 6.2;
+            let l = 2.9;
+            d2d.stroke_polyline(&[(cx - o, cy - o + l), (cx - o, cy - o), (cx - o + l, cy - o)], col, sw);
+            d2d.stroke_polyline(&[(cx + o - l, cy - o), (cx + o, cy - o), (cx + o, cy - o + l)], col, sw);
+            d2d.stroke_polyline(&[(cx - o, cy + o - l), (cx - o, cy + o), (cx - o + l, cy + o)], col, sw);
+            d2d.stroke_polyline(&[(cx + o - l, cy + o), (cx + o, cy + o), (cx + o, cy + o - l)], col, sw);
+            d2d.stroke_circle(cx - 0.8, cy - 0.8, 2.8, col, sw);
+            d2d.draw_line(cx + 1.3, cy + 1.3, cx + 3.3, cy + 3.3, col, sw);
+        }
+        Tab::Companion => {
+            // Clean smartphone outline with bottom indicator bar
+            d2d.stroke_rounded(cx - 4.1, cy - 6.8, 8.2, 13.6, 1.8, col, sw);
+            d2d.draw_line(cx - 1.5, cy + 4.4, cx + 1.5, cy + 4.4, col, sw);
+        }
+        Tab::Scrcpy => {
+            // Monitor outline opening cleanly around an overlapping phone bezel (no opaque mask box)
+            d2d.stroke_polyline(
+                &[
+                    (cx + 0.6, cy + 2.6),
+                    (cx - 6.6, cy + 2.6),
+                    (cx - 6.6, cy - 5.8),
+                    (cx + 4.4, cy - 5.8),
+                    (cx + 4.4, cy - 2.6),
+                ],
+                col,
+                sw,
+            );
+            d2d.draw_line(cx - 1.6, cy + 2.6, cx - 1.6, cy + 5.6, col, sw);
+            d2d.draw_line(cx - 4.2, cy + 5.6, cx + 0.6, cy + 5.6, col, sw);
+            d2d.stroke_rounded(cx + 1.9, cy - 1.4, 4.9, 8.0, 1.1, col, sw);
+        }
+        Tab::System => {
+            // Smooth 6-tooth vector gear polygon + center bore
+            let mut pts = Vec::with_capacity(24);
+            let teeth = 6;
+            for i in 0..(teeth * 4) {
+                let step = i % 4;
+                let base_a = (i as f32 / (teeth * 4) as f32) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+                let r = if step == 1 || step == 2 { 6.6 } else { 4.8 };
+                pts.push((cx + base_a.cos() * r, cy + base_a.sin() * r));
+            }
+            d2d.stroke_polygon(&pts, col, 1.25);
+            d2d.stroke_circle(cx, cy, 2.2, col, 1.3);
+        }
+        Tab::Commands => {
+            // Rounded terminal window frame + >_ prompt
+            d2d.stroke_rounded(cx - 6.8, cy - 5.4, 13.6, 10.8, 1.8, col, sw);
+            d2d.stroke_polyline(
+                &[
+                    (cx - 3.6, cy - 2.0),
+                    (cx - 1.2, cy),
+                    (cx - 3.6, cy + 2.0),
+                ],
+                col,
+                sw,
+            );
+            d2d.draw_line(cx + 0.3, cy + 2.0, cx + 3.8, cy + 2.0, col, sw);
+        }
+        Tab::About => {
+            d2d.stroke_circle(cx, cy, 6.4, col, sw);
+            d2d.fill_circle(cx, cy - 2.8, 0.9, col);
+            d2d.draw_line(cx, cy - 0.5, cx, cy + 3.4, col, sw);
+        }
+    }
+}
+
 fn draw_bottombar(d2d: &mut D2d, st: &mut UiState, win_w: f32, win_h: f32) {
     let t = st.theme.clone();
     let y = win_h - BOT_BAR_H;
-    d2d.fill_rect(0.0, y, win_w, BOT_BAR_H, t.top_bg);
+    let cy = y + BOT_BAR_H * 0.5;
+    d2d.fill_rect(0.0, y, win_w, BOT_BAR_H, t.bot_bg);
+    d2d.draw_line(0.0, y + 0.5, win_w, y + 0.5, t.divider, 1.0);
 
     let voice_on = st.settings.module_enabled("voice");
     let (vdot, vlbl) = if !voice_on {
-        (t.text_dim, "Voice: Off")
+        (t.text_dim.with_alpha(0.55), "Voice off")
     } else if st.mic_muted {
-        (t.danger, "Muted")
+        (t.danger, "Mic muted")
     } else if st.voice_status == "Processing" {
         (t.accent, "Processing")
     } else if st.voice_status == "Completed" {
-        (t.ok, "Done")
+        (t.accent, "Done")
     } else if st.voice_status == "Unknown" {
         (t.danger, "Failed")
     } else {
-        (t.ok, "Listening")
+        (t.accent, "Listening")
     };
-    d2d.fill_circle(18.0, y + BOT_BAR_H * 0.5, 3.0, vdot);
-    d2d.draw_text(vlbl, 26.0, y, 80.0, BOT_BAR_H, 11.5, t.text_dim, false, TextAlign::Left, true);
 
-    let paired_txt = if let Some(dev) = &st.settings.companion.paired_device {
+    let (pdot, plbl) = if let Some(dev) = &st.settings.companion.paired_device {
         if st.settings.companion.auth_token.is_some() {
-            format!("Phone: {dev}")
+            (t.accent, dev.clone())
         } else {
-            "Phone: Unpaired".to_string()
+            (t.text_dim.with_alpha(0.55), "No phone".to_string())
         }
     } else {
-        "Phone: Unpaired".to_string()
+        (t.text_dim.with_alpha(0.55), "No phone".to_string())
     };
-    let vw = d2d.measure_text_w(vlbl, 11.5, false);
-    d2d.draw_text(&paired_txt, 38.0 + vw, y, 180.0, BOT_BAR_H, 11.5, t.text_dim, false, TextAlign::Left, true);
 
-    let pw = d2d.measure_text_w(&paired_txt, 11.5, false);
-    let mirror_txt = if st.mirror_running { "Mirror: Active" } else { "Mirror: Idle" };
-    if 52.0 + vw + pw + 100.0 < win_w - 150.0 {
-        d2d.draw_text(mirror_txt, 54.0 + vw + pw, y, 120.0, BOT_BAR_H, 11.5, t.text_dim, false, TextAlign::Left, true);
+    let (mdot, mlbl) = if st.mirror_running {
+        (t.accent, "Mirror live")
+    } else {
+        (t.text_dim.with_alpha(0.55), "Mirror off")
+    };
+
+    let mut cx = 16.0;
+    let items: [(Rgba, &str); 3] = [(vdot, vlbl), (pdot, plbl.as_str()), (mdot, mlbl)];
+    for (idx, (dot, txt)) in items.iter().enumerate() {
+        let tw = d2d.measure_text_w(txt, 11.2, false);
+        if cx + tw + 24.0 > win_w - 150.0 {
+            break;
+        }
+        if idx > 0 {
+            d2d.draw_text("·", cx, y, 12.0, BOT_BAR_H, 11.5, t.text_dim.with_alpha(0.55), false, TextAlign::Center, true);
+            cx += 18.0;
+        }
+        d2d.fill_circle(cx + 3.0, cy, 2.7, *dot);
+        d2d.draw_text(txt, cx + 11.0, y, tw + 4.0, BOT_BAR_H, 11.2, t.text_muted, false, TextAlign::Left, true);
+        cx += 11.0 + tw + 8.0;
     }
 
     let ver = concat!("v", env!("CARGO_PKG_VERSION"));
-    d2d.draw_text(ver, win_w - 64.0, y, 50.0, BOT_BAR_H, 11.5, t.text_dim, false, TextAlign::Right, true);
+    let vw = d2d.measure_text_w(ver, 11.2, false);
+    let ver_x = win_w - vw - 16.0;
+    d2d.draw_text(ver, ver_x, y, vw + 2.0, BOT_BAR_H, 11.2, t.text_dim, false, TextAlign::Right, true);
+    let sep_x = ver_x - 16.0;
+    d2d.draw_text("·", sep_x, y, 12.0, BOT_BAR_H, 11.5, t.text_dim.with_alpha(0.55), false, TextAlign::Center, true);
 
-    let mode_r = Rect::new(win_w - 134.0, y, 64.0, BOT_BAR_H);
+    let mw = d2d.measure_text_w(t.mode_name, 11.2, false) + 8.0;
+    let mode_r = Rect::new(sep_x - mw - 2.0, y, mw, BOT_BAR_H);
     let mhov = st.is_hovered(mode_r);
     d2d.draw_text(
         t.mode_name,
@@ -255,8 +342,8 @@ fn draw_bottombar(d2d: &mut D2d, st: &mut UiState, win_w: f32, win_h: f32) {
         mode_r.y,
         mode_r.w,
         mode_r.h,
-        11.5,
-        if mhov { t.text_bright } else { t.text_dim },
+        11.2,
+        if mhov { t.text_bright } else { t.text_muted },
         false,
         TextAlign::Right,
         true,
@@ -378,6 +465,7 @@ fn draw_voice(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f3
     // Inline live mic strip (real cpal RMS meter)
     let strip = Rect::new(x - 10.0, y, w + 20.0, 52.0);
     d2d.fill_rounded(strip.x, strip.y, strip.w, strip.h, 2.0, t.surface_bg);
+    d2d.stroke_rounded(strip.x, strip.y, strip.w, strip.h, 2.0, t.card_border, 1.0);
 
     let mx0 = x + 4.0;
     let mid_y = strip.y + strip.h * 0.5;
@@ -412,7 +500,7 @@ fn draw_voice(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f3
     y += 64.0;
 
     y = draw_section_label(d2d, &t, x, y, "Wake & Speech");
-    y = draw_switch_row(d2d, st, x, y, w, "Enable Voice Command", Some("Runs locally on Windows"), voice_on, true, HitAction::ToggleModule("voice"));
+    y = draw_switch_row(d2d, st, x, y, w, "Enable Voice Command", None, voice_on, true, HitAction::ToggleModule("voice"));
 
     let dim_alpha = if voice_on { 1.0 } else { 0.42 };
     let wake = st.settings.wake_word.clone();
@@ -433,7 +521,7 @@ fn draw_voice(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f3
     let anim = st.settings.voice_animations;
     let island = st.settings.show_on_island;
     y = draw_switch_row(d2d, st, x, y, w, "Voice animations", None, anim, false, HitAction::ToggleVoiceAnim);
-    y = draw_switch_row(d2d, st, x, y, w, "Show on Island", Some("Route voice indicator to Inex Island"), island, false, HitAction::ToggleShowOnIsland);
+    y = draw_switch_row(d2d, st, x, y, w, "Show on Island", None, island, false, HitAction::ToggleShowOnIsland);
     y
 }
 
@@ -487,7 +575,7 @@ fn draw_commands(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) ->
 fn draw_search(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f32 {
     let t = st.theme.clone();
     let on = st.settings.module_enabled("search");
-    y = draw_switch_row(d2d, st, x, y, w, "Enable Circle to Search", Some("Freeze screen · offline OCR · translate · Lens"), on, true, HitAction::ToggleModule("search"));
+    y = draw_switch_row(d2d, st, x, y, w, "Enable Circle to Search", None, on, true, HitAction::ToggleModule("search"));
 
     y += 10.0;
     y = draw_section_label(d2d, &t, x, y, "Capture & Translation");
@@ -550,6 +638,7 @@ fn draw_companion(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -
     if let Some((sz, bits)) = st.comp_qr.clone() {
         let panel = Rect::new(x - 10.0, y, w + 20.0, 134.0);
         d2d.fill_rounded(panel.x, panel.y, panel.w, panel.h, 2.0, t.surface_bg);
+        d2d.stroke_rounded(panel.x, panel.y, panel.w, panel.h, 2.0, t.card_border, 1.0);
         d2d.draw_qr(sz, &bits, panel.x + 14.0, panel.y + 13.0, 108.0);
         d2d.draw_text("Scan with Nexus Companion", panel.x + 138.0, panel.y + 34.0, panel.w - 160.0, 22.0, 13.0, t.accent, true, TextAlign::Left, true);
         d2d.draw_text("Keep PC and phone on the same local Wi-Fi network.", panel.x + 138.0, panel.y + 58.0, panel.w - 160.0, 20.0, 12.0, t.text_muted, false, TextAlign::Left, true);
@@ -558,6 +647,7 @@ fn draw_companion(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -
         // Minimal phone frame displaying synced Android wallpaper
         let panel = Rect::new(x - 10.0, y, w + 20.0, 86.0);
         d2d.fill_rounded(panel.x, panel.y, panel.w, panel.h, 2.0, t.surface_bg);
+        d2d.stroke_rounded(panel.x, panel.y, panel.w, panel.h, 2.0, t.card_border, 1.0);
         let px = panel.x + 14.0;
         let py = panel.y + 11.0;
         let pw = 34.0;
@@ -589,7 +679,7 @@ fn draw_companion(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -
         y += 98.0;
     }
 
-    y = draw_switch_row(d2d, st, x, y, w, "Enable Phone Link", Some("Android companion over local Wi-Fi"), on, true, HitAction::ToggleModule("companion"));
+    y = draw_switch_row(d2d, st, x, y, w, "Enable Phone Link", None, on, true, HitAction::ToggleModule("companion"));
 
     y += 10.0;
     y = draw_section_label(d2d, &t, x, y, "Features");
@@ -598,7 +688,7 @@ fn draw_companion(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -
     let rt = st.settings.companion.remote_terminal;
     let isl = st.settings.companion.island_animation;
 
-    y = draw_switch_row(d2d, st, x, y, w, "Wireless Trackpad (120Hz)", Some("Low-latency UDP pointer"), tp, false, HitAction::ToggleCompTrackpad);
+    y = draw_switch_row(d2d, st, x, y, w, "Wireless Trackpad (120Hz)", None, tp, false, HitAction::ToggleCompTrackpad);
     y = draw_switch_row(d2d, st, x, y, w, "Keyboard Relay", None, kb, false, HitAction::ToggleCompKeyboard);
 
     // Trackpad sensitivity slider
@@ -616,7 +706,7 @@ fn draw_companion(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -
     st.push_hit(hit_r, HitAction::SensitivitySlider(track));
     d2d.draw_mono(&format!("{:.1}x", st.settings.companion.sensitivity), x + w - 40.0, row_y, 40.0, 40.0, 11.5, t.ok, TextAlign::Right, true);
 
-    y = draw_switch_row(d2d, st, x, y, w, "Remote Terminal Access", Some("Allows paired phone to execute PowerShell"), rt, false, HitAction::ToggleCompRemoteTerminal);
+    y = draw_switch_row(d2d, st, x, y, w, "Remote Terminal Access", None, rt, false, HitAction::ToggleCompRemoteTerminal);
     y = draw_switch_row(d2d, st, x, y, w, "Animation on Island", None, isl, false, HitAction::ToggleCompIsland);
     y
 }
@@ -643,6 +733,7 @@ fn draw_scrcpy(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f
         y += 8.0;
         let panel = Rect::new(x - 10.0, y, w + 20.0, 134.0);
         d2d.fill_rounded(panel.x, panel.y, panel.w, panel.h, 2.0, t.surface_bg);
+        d2d.stroke_rounded(panel.x, panel.y, panel.w, panel.h, 2.0, t.card_border, 1.0);
         d2d.draw_qr(sz, &bits, panel.x + 14.0, panel.y + 13.0, 108.0);
         d2d.draw_text("Wireless Debugging QR", panel.x + 138.0, panel.y + 30.0, panel.w - 230.0, 22.0, 13.0, t.accent, true, TextAlign::Left, true);
         let msg = if st.mirror_qr_msg.is_empty() { "Scan with your phone's Wireless debugging" } else { &st.mirror_qr_msg };
@@ -755,7 +846,7 @@ fn draw_system(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f
         y,
         w,
         "Animation on Island",
-        Some("Master switch for voice and Phone Link animations"),
+        None,
         sys_isl,
         false,
         HitAction::ToggleSysIsland,
@@ -776,15 +867,15 @@ fn draw_system(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f
     y += 10.0;
     y = draw_section_label(d2d, &t, x, y, "Reset");
     let row_y = y;
-    y = draw_row_shell(d2d, st, x, y, w, 42.0, false);
-    let rsub = if st.reset_armed {
-        "Click again within 4s to restore defaults"
+    let rh = if st.reset_armed { 46.0 } else { 40.0 };
+    y = draw_row_shell(d2d, st, x, y, w, rh, false);
+    if st.reset_armed {
+        d2d.draw_text("Reset App", x, row_y + 5.0, w - 120.0, 18.0, 12.5, t.text_bright, false, TextAlign::Left, true);
+        d2d.draw_text("Click again within 4s to confirm", x, row_y + 23.0, w - 120.0, 16.0, 11.5, t.danger, false, TextAlign::Left, true);
     } else {
-        "Restore all settings to default values"
-    };
-    d2d.draw_text("Reset App", x, row_y + 4.0, w - 120.0, 18.0, 12.5, t.text_bright, false, TextAlign::Left, true);
-    d2d.draw_text(rsub, x, row_y + 22.0, w - 120.0, 16.0, 11.5, if st.reset_armed { t.danger } else { t.text_dim }, false, TextAlign::Left, true);
-    draw_button(d2d, st, Rect::new(x + w - 82.0, row_y + 8.5, 82.0, 25.0), if st.reset_armed { "Confirm" } else { "Reset" }, BtnStyle::Danger, HitAction::ResetApp);
+        d2d.draw_text("Reset App", x, row_y, w - 120.0, rh, 12.5, t.text_bright, false, TextAlign::Left, true);
+    }
+    draw_button(d2d, st, Rect::new(x + w - 82.0, row_y + (rh - 25.0) * 0.5, 82.0, 25.0), if st.reset_armed { "Confirm" } else { "Reset" }, BtnStyle::Danger, HitAction::ResetApp);
     y
 }
 
@@ -792,6 +883,7 @@ fn draw_about(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f3
     let t = st.theme.clone();
     let card = Rect::new(x - 10.0, y, w + 20.0, 62.0);
     d2d.fill_rounded(card.x, card.y, card.w, card.h, 2.0, t.surface_bg);
+    d2d.stroke_rounded(card.x, card.y, card.w, card.h, 2.0, t.card_border, 1.0);
     d2d.stroke_circle(card.x + 25.0, card.y + 31.0, 7.5, t.accent, 1.8);
     d2d.stroke_circle(card.x + 34.0, card.y + 31.0, 7.5, t.text_muted, 1.6);
     let ver = concat!("v", env!("CARGO_PKG_VERSION"));
@@ -834,9 +926,11 @@ fn draw_about(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f3
     for (lbl, val, act, vcol) in rows {
         let row_y = y;
         let r = Rect::new(x - 10.0, y, w + 20.0, 40.0);
+        d2d.fill_rect(r.x, r.y, r.w, r.h, t.surface_bg);
         if st.is_hovered(r) {
-            d2d.fill_rounded(r.x, r.y, r.w, r.h, 2.0, t.row_hover);
+            d2d.fill_rect(r.x, r.y, r.w, r.h, t.row_hover);
         }
+        d2d.draw_line(r.x, r.y + r.h - 0.5, r.x + r.w, r.y + r.h - 0.5, t.divider, 1.0);
         d2d.draw_text(lbl, x, row_y, w - 160.0, 40.0, 12.5, t.text_bright, false, TextAlign::Left, true);
         d2d.draw_text(val, x + w - 150.0, row_y, 150.0, 40.0, 12.0, vcol, false, TextAlign::Right, true);
         if let Some(a) = act {
@@ -854,8 +948,8 @@ fn draw_terminal_modal(d2d: &mut D2d, st: &mut UiState, win_w: f32, win_h: f32) 
     let mh = 228.0;
     let mx = (win_w - mw) * 0.5;
     let my = (win_h - mh) * 0.5;
-    d2d.fill_rounded(mx, my, mw, mh, 3.0, t.main_bg);
-    d2d.stroke_rounded(mx, my, mw, mh, 3.0, t.focus_line, 1.0);
+    d2d.fill_rounded(mx, my, mw, mh, 2.0, t.accent_tint.with_alpha(0.96));
+    d2d.stroke_rounded(mx, my, mw, mh, 2.0, t.focus_line, 1.0);
 
     d2d.draw_text("Remote Terminal Security Policy", mx + 20.0, my + 16.0, mw - 40.0, 22.0, 14.0, t.danger, true, TextAlign::Left, true);
     d2d.draw_wrapped_text(
@@ -939,11 +1033,13 @@ fn draw_section_label(d2d: &mut D2d, t: &crate::ui::theme::Theme, x: f32, y: f32
 
 fn draw_row_shell(d2d: &mut D2d, st: &UiState, x: f32, y: f32, w: f32, h: f32, highlight: bool) -> f32 {
     let r = Rect::new(x - 10.0, y, w + 20.0, h);
+    d2d.fill_rect(r.x, r.y, r.w, r.h, st.theme.surface_bg);
     if highlight {
-        d2d.fill_rounded(r.x, r.y, r.w, r.h, 2.0, st.theme.row_active);
+        d2d.fill_rect(r.x, r.y, r.w, r.h, st.theme.row_active);
     } else if st.is_hovered(r) {
-        d2d.fill_rounded(r.x, r.y, r.w, r.h, 2.0, st.theme.row_hover);
+        d2d.fill_rect(r.x, r.y, r.w, r.h, st.theme.row_hover);
     }
+    d2d.draw_line(r.x, r.y + r.h - 0.5, r.x + r.w, r.y + r.h - 0.5, st.theme.divider, 1.0);
     y + h
 }
 
@@ -963,11 +1059,13 @@ fn draw_switch_row(
     let t = st.theme.clone();
     let h = if sub.is_some() { 46.0 } else { 40.0 };
     let r = Rect::new(x - 10.0, y, w + 20.0, h);
+    d2d.fill_rect(r.x, r.y, r.w, r.h, t.surface_bg);
     if highlight {
-        d2d.fill_rounded(r.x, r.y, r.w, r.h, 2.0, t.row_active);
+        d2d.fill_rect(r.x, r.y, r.w, r.h, t.row_active);
     } else if st.is_hovered(r) {
-        d2d.fill_rounded(r.x, r.y, r.w, r.h, 2.0, t.row_hover);
+        d2d.fill_rect(r.x, r.y, r.w, r.h, t.row_hover);
     }
+    d2d.draw_line(r.x, r.y + r.h - 0.5, r.x + r.w, r.y + r.h - 0.5, t.divider, 1.0);
     if let Some(s) = sub {
         d2d.draw_text(label, x, y + 5.0, w - 56.0, 19.0, 12.5, t.text_bright, false, TextAlign::Left, true);
         d2d.draw_text(s, x, y + 23.0, w - 56.0, 17.0, 11.5, t.text_dim, false, TextAlign::Left, true);

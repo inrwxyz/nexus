@@ -4,7 +4,7 @@ use crate::settings::AuraSettings;
 use crate::ui::theme::Theme;
 use nexus_mirror_engine::DeviceInfo;
 
-pub const TOP_BAR_H: f32 = 34.0;
+pub const TOP_BAR_H: f32 = 36.0;
 pub const BOT_BAR_H: f32 = 28.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,11 +38,11 @@ pub enum Tab {
 impl Tab {
     pub const ALL: [Tab; 7] = [
         Tab::Voice,
-        Tab::Commands,
         Tab::Search,
         Tab::Companion,
         Tab::Scrcpy,
         Tab::System,
+        Tab::Commands,
         Tab::About,
     ];
 
@@ -391,5 +391,26 @@ impl UiState {
             "nova" => "Hey Nova",
             _ => "Hey Nexus",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Tab;
+
+    #[test]
+    fn places_commands_tab_between_system_and_about() {
+        assert_eq!(
+            Tab::ALL,
+            [
+                Tab::Voice,
+                Tab::Search,
+                Tab::Companion,
+                Tab::Scrcpy,
+                Tab::System,
+                Tab::Commands,
+                Tab::About,
+            ]
+        );
     }
 }

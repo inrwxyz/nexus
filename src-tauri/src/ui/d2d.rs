@@ -2,19 +2,29 @@
 
 use crate::ui::theme::Rgba;
 use std::collections::HashMap;
-use windows::core::HSTRING;
+use windows::core::{Interface, HSTRING};
 use windows::Foundation::Numerics::Matrix3x2;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HMODULE, HWND};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN,
-    D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
+    D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget,
-    ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-    D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1,
+    ID2D1RenderTarget, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
+    D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+    D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES, D2D1_BITMAP_PROPERTIES1,
+    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_ROUNDED_RECT, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+};
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
+};
+use windows::Win32::Graphics::DirectComposition::{
+    DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
@@ -26,7 +36,14 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
     DWRITE_WORD_WRAPPING_WRAP,
 };
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
+};
+use windows::Win32::Graphics::Dxgi::{
+    IDXGIDevice, IDXGIFactory2, IDXGISurface, IDXGISwapChain1, DXGI_SCALING_STRETCH,
+    DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+    DXGI_USAGE_RENDER_TARGET_OUTPUT,
+};
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
     WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
@@ -52,37 +69,140 @@ struct FormatKey {
 }
 
 pub struct D2d {
-    d2d_factory: ID2D1Factory,
+    d2d_factory: ID2D1Factory1,
     dwrite: IDWriteFactory,
     wic: Option<IWICImagingFactory>,
-    pub rt: ID2D1HwndRenderTarget,
+    _d3d_device: ID3D11Device,
+    swap_chain: IDXGISwapChain1,
+    dcomp_device: IDCompositionDevice,
+    _dcomp_target: IDCompositionTarget,
+    _dcomp_visual: IDCompositionVisual,
+    pub rt: ID2D1DeviceContext,
+    target_bmp: Option<ID2D1Bitmap1>,
     brush: ID2D1SolidColorBrush,
     formats: HashMap<FormatKey, IDWriteTextFormat>,
+}
+
+fn bind_swapchain_target(
+    rt: &ID2D1DeviceContext,
+    swap_chain: &IDXGISwapChain1,
+) -> Result<ID2D1Bitmap1, String> {
+    unsafe {
+        let surface: IDXGISurface = swap_chain
+            .GetBuffer(0)
+            .map_err(|e| format!("GetBuffer: {e}"))?;
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+            ..Default::default()
+        };
+        let bmp = rt
+            .CreateBitmapFromDxgiSurface(&surface, Some(&props))
+            .map_err(|e| format!("CreateBitmapFromDxgiSurface: {e}"))?;
+        rt.SetTarget(&bmp);
+        Ok(bmp)
+    }
 }
 
 impl D2d {
     pub fn new(hwnd: isize, w: u32, h: u32) -> Result<Self, String> {
         unsafe {
-            let d2d_factory: ID2D1Factory =
-                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
-                    .map_err(|e| format!("D2D1CreateFactory: {e}"))?;
-            let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)
-                .map_err(|e| format!("DWriteCreateFactory: {e}"))?;
+            let mut d3d_device: Option<ID3D11Device> = None;
+            let hr = D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut d3d_device),
+                None,
+                None,
+            );
+            if hr.is_err() || d3d_device.is_none() {
+                D3D11CreateDevice(
+                    None,
+                    D3D_DRIVER_TYPE_WARP,
+                    HMODULE::default(),
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    None,
+                    D3D11_SDK_VERSION,
+                    Some(&mut d3d_device),
+                    None,
+                    None,
+                )
+                .map_err(|e| format!("D3D11CreateDevice WARP: {e}"))?;
+            }
+            let d3d_device = d3d_device.ok_or_else(|| "D3D11CreateDevice returned None".to_string())?;
+            let dxgi_device: IDXGIDevice = d3d_device
+                .cast()
+                .map_err(|e| format!("cast IDXGIDevice: {e}"))?;
+            let adapter = dxgi_device
+                .GetAdapter()
+                .map_err(|e| format!("GetAdapter: {e}"))?;
+            let dxgi_factory: IDXGIFactory2 = adapter
+                .GetParent()
+                .map_err(|e| format!("GetParent IDXGIFactory2: {e}"))?;
 
-            let rt_props = D2D1_RENDER_TARGET_PROPERTIES::default();
-            let hwnd_props = D2D1_HWND_RENDER_TARGET_PROPERTIES {
-                hwnd: HWND(hwnd as *mut _),
-                pixelSize: D2D_SIZE_U {
-                    width: w.max(1),
-                    height: h.max(1),
+            let desc = DXGI_SWAP_CHAIN_DESC1 {
+                Width: w.max(1),
+                Height: h.max(1),
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
                 },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                BufferCount: 2,
+                Scaling: DXGI_SCALING_STRETCH,
+                SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+                AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
                 ..Default::default()
             };
-            let rt = d2d_factory
-                .CreateHwndRenderTarget(&rt_props, &hwnd_props)
-                .map_err(|e| format!("CreateHwndRenderTarget: {e}"))?;
-            let rt_base: ID2D1RenderTarget = rt.clone().into();
-            let brush = rt_base
+            let swap_chain = dxgi_factory
+                .CreateSwapChainForComposition(&dxgi_device, &desc, None)
+                .map_err(|e| format!("CreateSwapChainForComposition: {e}"))?;
+
+            let d2d_factory: ID2D1Factory1 =
+                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
+                    .map_err(|e| format!("D2D1CreateFactory: {e}"))?;
+            let d2d_device: ID2D1Device = d2d_factory
+                .CreateDevice(&dxgi_device)
+                .map_err(|e| format!("CreateDevice: {e}"))?;
+            let rt: ID2D1DeviceContext = d2d_device
+                .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)
+                .map_err(|e| format!("CreateDeviceContext: {e}"))?;
+            // Grayscale AA avoids dark ClearType color fringes over premultiplied transparent acrylic.
+            rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+
+            let target_bmp = bind_swapchain_target(&rt, &swap_chain)?;
+
+            let dcomp_device: IDCompositionDevice = DCompositionCreateDevice(&dxgi_device)
+                .map_err(|e| format!("DCompositionCreateDevice: {e}"))?;
+            let dcomp_target = dcomp_device
+                .CreateTargetForHwnd(HWND(hwnd as *mut _), true)
+                .map_err(|e| format!("CreateTargetForHwnd: {e}"))?;
+            let dcomp_visual = dcomp_device
+                .CreateVisual()
+                .map_err(|e| format!("CreateVisual: {e}"))?;
+            dcomp_visual
+                .SetContent(&swap_chain)
+                .map_err(|e| format!("SetContent: {e}"))?;
+            dcomp_target
+                .SetRoot(&dcomp_visual)
+                .map_err(|e| format!("SetRoot: {e}"))?;
+            dcomp_device
+                .Commit()
+                .map_err(|e| format!("Commit: {e}"))?;
+
+            let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)
+                .map_err(|e| format!("DWriteCreateFactory: {e}"))?;
+            let brush = rt
                 .CreateSolidColorBrush(
                     &D2D1_COLOR_F {
                         r: 1.0,
@@ -93,7 +213,6 @@ impl D2d {
                     None,
                 )
                 .map_err(|e| format!("CreateSolidColorBrush: {e}"))?;
-
             let wic: Option<IWICImagingFactory> =
                 CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok();
 
@@ -101,7 +220,13 @@ impl D2d {
                 d2d_factory,
                 dwrite,
                 wic,
+                _d3d_device: d3d_device,
+                swap_chain,
+                dcomp_device,
+                _dcomp_target: dcomp_target,
+                _dcomp_visual: dcomp_visual,
                 rt,
+                target_bmp: Some(target_bmp),
                 brush,
                 formats: HashMap::new(),
             })
@@ -123,24 +248,47 @@ impl D2d {
         }
     }
 
-    pub fn resize(&self, w: u32, h: u32) {
+    pub fn resize(&mut self, w: u32, h: u32) {
         unsafe {
-            let _ = self.rt.Resize(&D2D_SIZE_U {
-                width: w.max(1),
-                height: h.max(1),
-            });
+            self.rt.SetTarget(None);
+            self.target_bmp = None;
+            let _ = self.swap_chain.ResizeBuffers(
+                2,
+                w.max(1),
+                h.max(1),
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+                DXGI_SWAP_CHAIN_FLAG(0),
+            );
+            if let Ok(bmp) = bind_swapchain_target(&self.rt, &self.swap_chain) {
+                self.target_bmp = Some(bmp);
+            }
         }
     }
 
     pub fn begin(&self, clear: Rgba) {
+        let c = clear.d2d();
+        // Direct2D Clear expects premultiplied RGB on premultiplied swapchain targets.
+        let premul = D2D1_COLOR_F {
+            r: c.r * c.a,
+            g: c.g * c.a,
+            b: c.b * c.a,
+            a: c.a,
+        };
         unsafe {
             self.rt.BeginDraw();
-            self.rt.Clear(Some(&clear.d2d()));
+            self.rt.Clear(Some(&premul));
         }
     }
 
     pub fn end(&self) -> bool {
-        unsafe { self.rt.EndDraw(None, None).is_ok() }
+        unsafe {
+            if self.rt.EndDraw(None, None).is_err() {
+                return false;
+            }
+            let _ = self.swap_chain.Present(1, windows::Win32::Graphics::Dxgi::DXGI_PRESENT(0));
+            let _ = self.dcomp_device.Commit();
+            true
+        }
     }
 
     pub fn fill_rect(&self, x: f32, y: f32, w: f32, h: f32, col: Rgba) {
@@ -283,6 +431,14 @@ impl D2d {
     }
 
     pub fn stroke_polyline(&self, pts: &[(f32, f32)], col: Rgba, sw: f32) {
+        self.stroke_path(pts, false, col, sw);
+    }
+
+    pub fn stroke_polygon(&self, pts: &[(f32, f32)], col: Rgba, sw: f32) {
+        self.stroke_path(pts, true, col, sw);
+    }
+
+    fn stroke_path(&self, pts: &[(f32, f32)], closed: bool, col: Rgba, sw: f32) {
         if pts.len() < 2 || col.a == 0 {
             return;
         }
@@ -298,11 +454,74 @@ impl D2d {
                     x: pts[0].0,
                     y: pts[0].1,
                 },
-                D2D1_FIGURE_BEGIN_HOLLOW,
+                if closed {
+                    D2D1_FIGURE_BEGIN_FILLED
+                } else {
+                    D2D1_FIGURE_BEGIN_HOLLOW
+                },
             );
             for &(x, y) in &pts[1..] {
                 sink.AddLine(D2D_POINT_2F { x, y });
             }
+            sink.EndFigure(if closed {
+                D2D1_FIGURE_END_CLOSED
+            } else {
+                D2D1_FIGURE_END_OPEN
+            });
+            if sink.Close().is_ok() {
+                self.brush.SetColor(&col.d2d());
+                self.rt.DrawGeometry(&geo, &self.brush, sw, None);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn stroke_arc(
+        &self,
+        start: (f32, f32),
+        end: (f32, f32),
+        rx: f32,
+        ry: f32,
+        large: bool,
+        cw: bool,
+        col: Rgba,
+        sw: f32,
+    ) {
+        if col.a == 0 {
+            return;
+        }
+        unsafe {
+            let Ok(geo) = self.d2d_factory.CreatePathGeometry() else {
+                return;
+            };
+            let Ok(sink) = geo.Open() else {
+                return;
+            };
+            sink.BeginFigure(
+                D2D_POINT_2F {
+                    x: start.0,
+                    y: start.1,
+                },
+                D2D1_FIGURE_BEGIN_HOLLOW,
+            );
+            sink.AddArc(&D2D1_ARC_SEGMENT {
+                point: D2D_POINT_2F { x: end.0, y: end.1 },
+                size: D2D_SIZE_F {
+                    width: rx,
+                    height: ry,
+                },
+                rotationAngle: 0.0,
+                sweepDirection: if cw {
+                    D2D1_SWEEP_DIRECTION_CLOCKWISE
+                } else {
+                    D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE
+                },
+                arcSize: if large {
+                    D2D1_ARC_SIZE_LARGE
+                } else {
+                    D2D1_ARC_SIZE_SMALL
+                },
+            });
             sink.EndFigure(D2D1_FIGURE_END_OPEN);
             if sink.Close().is_ok() {
                 self.brush.SetColor(&col.d2d());
@@ -555,17 +774,17 @@ impl D2d {
             dpiY: 96.0,
         };
         unsafe {
-            self.rt
-                .CreateBitmap(
-                    D2D_SIZE_U {
-                        width: w,
-                        height: h,
-                    },
-                    Some(premul.as_ptr() as *const _),
-                    w * 4,
-                    &props,
-                )
-                .ok()
+            ID2D1RenderTarget::CreateBitmap(
+                &self.rt,
+                D2D_SIZE_U {
+                    width: w,
+                    height: h,
+                },
+                Some(premul.as_ptr() as *const _),
+                w * 4,
+                &props,
+            )
+            .ok()
         }
     }
 
@@ -618,23 +837,24 @@ impl D2d {
                 dpiX: 96.0,
                 dpiY: 96.0,
             };
-            self.rt
-                .CreateBitmap(
-                    D2D_SIZE_U {
-                        width: tw,
-                        height: th,
-                    },
-                    Some(pixels.as_ptr() as *const _),
-                    stride,
-                    &props,
-                )
-                .ok()
+            ID2D1RenderTarget::CreateBitmap(
+                &self.rt,
+                D2D_SIZE_U {
+                    width: tw,
+                    height: th,
+                },
+                Some(pixels.as_ptr() as *const _),
+                stride,
+                &props,
+            )
+            .ok()
         }
     }
 
     pub fn draw_bitmap(&self, bmp: &ID2D1Bitmap, x: f32, y: f32, w: f32, h: f32) {
         unsafe {
-            self.rt.DrawBitmap(
+            ID2D1RenderTarget::DrawBitmap(
+                &self.rt,
                 bmp,
                 Some(&D2D_RECT_F {
                     left: x,

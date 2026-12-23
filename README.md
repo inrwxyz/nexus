@@ -72,6 +72,13 @@ cd NexusCompanion
 ./gradlew assembleRelease
 ```
 
+## Changes in v2.1.1
+
+- Migrated the desktop UI renderer from `ID2D1HwndRenderTarget` to D3D11 + DXGI composition swap chain + DirectComposition (`ID2D1DeviceContext`) with WARP fallback.
+- Enabled acrylic backdrop blur (`SetWindowCompositionAttribute`) with sharp 90-degree corners (`DWMWCP_DONOTROUND`) and monochrome frosted `Dark` and `Light` themes.
+- Increased window size to `940x760` default (`900x720` minimum), set top bar height to `36px`, replaced top bar icons with vector strokes and hover tooltips, moved `Commands` between `System` and `About`, removed redundant row subtitles, and simplified the bottom status bar.
+- Added unit tests for theme palettes and tab order in `src-tauri/src/ui/theme.rs` and `src-tauri/src/ui/state.rs`.
+
 ## Changes in v2.1.0
 
 - Replaced Tauri v2 and WebView2 with a native Win32 + Direct2D/DirectWrite desktop UI across all 7 tabs (`Voice`, `Commands`, `Circle to Search`, `Phone Link`, `Screen Mirror`, `System`, `About`) with `Dark`, `Light`, and `System` theme modes.
