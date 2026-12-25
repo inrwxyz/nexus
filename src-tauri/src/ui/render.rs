@@ -1201,7 +1201,7 @@ fn draw_home(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f32
         let body_r = if id == "cts" { tr } else { Rect::new(tr.x, tr.y, tr.w - 20.0, tr.h) };
         st.push_hit(body_r, HitAction::HomeLaunchShortcut(id.clone()));
     }
-    let rows_used = if sc_list.is_empty() { 0 } else { (sc_list.len() + cols - 1) / cols };
+    let rows_used = if sc_list.is_empty() { 0 } else { sc_list.len().div_ceil(cols) };
     y += rows_used as f32 * (th_tile + tgap) + 12.0;
 
     // 4. Quick Links section (toggleable, default OFF, hard cap 3, clean row click + × icon)
@@ -1299,7 +1299,7 @@ fn draw_add_shortcut_modal(d2d: &mut D2d, st: &mut UiState, win_w: f32, win_h: f
         .copied()
         .filter(|(id, _)| !st.settings.home.shortcuts.iter().any(|s| s == id))
         .collect();
-    let rows = ((avail.len().max(1) + 1) / 2) as f32;
+    let rows = avail.len().max(1).div_ceil(2) as f32;
     let mw = 390.0;
     let mh = 96.0 + rows * 38.0;
     let mx = (win_w - mw) * 0.5;

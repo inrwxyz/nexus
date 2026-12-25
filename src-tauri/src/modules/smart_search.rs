@@ -644,8 +644,10 @@ fn icon_cache_key(path: &str, kind: &SmartKind) -> String {
     }
 }
 
-fn icon_cache() -> &'static Mutex<std::collections::HashMap<String, Option<(u32, u32, Vec<u8>)>>> {
-    static C: OnceLock<Mutex<std::collections::HashMap<String, Option<(u32, u32, Vec<u8>)>>>> = OnceLock::new();
+type IconCacheMap = std::collections::HashMap<String, Option<(u32, u32, Vec<u8>)>>;
+
+fn icon_cache() -> &'static Mutex<IconCacheMap> {
+    static C: OnceLock<Mutex<IconCacheMap>> = OnceLock::new();
     C.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 

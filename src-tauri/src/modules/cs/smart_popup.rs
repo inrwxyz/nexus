@@ -101,8 +101,10 @@ fn pstate() -> &'static Mutex<PopupState> {
     })
 }
 
+type PopGfx = (D2d, i32, i32, HashMap<String, ID2D1Bitmap>);
+
 thread_local! {
-    static POP_GFX: std::cell::RefCell<Option<(D2d, i32, i32, HashMap<String, ID2D1Bitmap>)>> =
+    static POP_GFX: std::cell::RefCell<Option<PopGfx>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -236,6 +238,7 @@ fn popup_logical_height(show_browsers: bool, browser_count: usize, item_count: u
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn calc_pos(edge: &str, ax: i32, ay: i32, aw: i32, ah: i32, scale: f32, pw: i32, ph: i32) -> (i32, i32) {
     let gap = (14.0 * scale).round() as i32;
     let input_h_px = (INPUT_H * scale).round() as i32;

@@ -202,14 +202,33 @@ fn authed(request: &str, state: &Arc<Mutex<AuraSettings>>) -> bool {
 }
 
 /// QR payload: nexus://pair?ip=<PC_IP>&port=41780&key=<KEY>&udp=41781
+fn pairing_qr_payload(ip: &str, key: &str) -> String {
+    format!(
+        "nexus://pair?ip={}&port={}&key={}&udp={}",
+        ip, HTTP_PORT, key, UDP_PORT
+    )
+}
+
+fn build_pairing_qr_matrix(ip: &str, key: &str) -> Option<(usize, Vec<bool>)> {
+    if key.is_empty() {
+        return None;
+    }
+    let data = pairing_qr_payload(ip, key);
+    let code = qrcode::QrCode::new(data.as_bytes()).ok()?;
+    let w = code.width();
+    let bits = code
+        .to_colors()
+        .into_iter()
+        .map(|c| c == qrcode::Color::Dark)
+        .collect();
+    Some((w, bits))
+}
+
 fn qr_svg(ip: &str, key: &str) -> String {
     if key.is_empty() {
         return String::new();
     }
-    let data = format!(
-        "nexus://pair?ip={}&port={}&key={}&udp={}",
-        ip, HTTP_PORT, key, UDP_PORT
-    );
+    let data = pairing_qr_payload(ip, key);
     match qrcode::QrCode::new(data.as_bytes()) {
         Ok(c) => c
             .render::<qrcode::render::svg::Color>()
@@ -240,21 +259,7 @@ pub fn generate_pairing_qr_matrix(s: &mut AuraSettings) -> Option<(usize, Vec<bo
     let key = new_key();
     s.companion.pairing_code = Some(key.clone());
     save_settings(s);
-    let data = format!(
-        "http://{}:{}|{}|{}",
-        local_ip(),
-        HTTP_PORT,
-        key,
-        UDP_PORT
-    );
-    let code = qrcode::QrCode::new(data.as_bytes()).ok()?;
-    let w = code.width();
-    let bits = code
-        .to_colors()
-        .into_iter()
-        .map(|c| c == qrcode::Color::Dark)
-        .collect();
-    Some((w, bits))
+    build_pairing_qr_matrix(&local_ip(), &key)
 }
 
 /// Generates a fresh one-time pairing code + QR SVG on explicit user click.
@@ -782,5 +787,25 @@ mod tests {
         assert!(ok);
         assert!(resp.starts_with("HTTP/1.1 200"));
         assert!(pairing_info(&s)["wallpaper"].is_null());
+    }
+
+    #[test]
+    fn pairing_qr_matrix_uses_nexus_pair_uri() {
+        let key = "0123456789abcdef0123456789abcdef";
+        let payload = pairing_qr_payload("192.168.1.42", key);
+        assert_eq!(
+            payload,
+            format!("nexus://pair?ip=192.168.1.42&port={HTTP_PORT}&key={key}&udp={UDP_PORT}")
+        );
+        let expected = qrcode::QrCode::new(payload.as_bytes()).unwrap();
+        let expected_bits: Vec<bool> = expected
+            .to_colors()
+            .into_iter()
+            .map(|c| c == qrcode::Color::Dark)
+            .collect();
+        let (sz, bits) = build_pairing_qr_matrix("192.168.1.42", key).unwrap();
+        assert_eq!(sz, expected.width());
+        assert_eq!(bits, expected_bits);
+        assert!(build_pairing_qr_matrix("192.168.1.42", "").is_none());
     }
 }

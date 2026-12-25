@@ -924,10 +924,10 @@ impl D2d {
             return;
         }
         self.fill_rounded(x, y, box_sz, box_sz, 2.0, Rgba::rgb(255, 255, 255));
-        let quiet = 2.0;
+        let quiet = 4.0;
         let total = size as f32 + quiet * 2.0;
         let cell = box_sz / total;
-        let dark = Rgba::rgb(12, 12, 14);
+        let dark = Rgba::rgb(0, 0, 0);
         for row in 0..size {
             for col in 0..size {
                 if bits[row * size + col] {
