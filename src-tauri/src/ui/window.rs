@@ -1251,6 +1251,7 @@ impl WindowCtx {
                 AsyncMsg::MirrorAction(res) => {
                     self.st.mirror_running = scrcpy::sc_active();
                     match res {
+                        Ok(msg) if msg == "cancelled" => {}
                         Ok(msg) => {
                             self.st.mirror_status = if self.st.mirror_running {
                                 "Mirroring active".to_string()

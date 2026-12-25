@@ -141,7 +141,7 @@ pub fn screen_speaker_bleed() -> Option<f32> {
             }
             let meter: IAudioMeterInformation = dev.Activate(CLSCTX_ALL, None)?;
             let peak = meter.GetPeakValue()?;
-            if peak <= 0.02 {
+            if peak <= 0.08 {
                 return Ok(None);
             }
             let vol: IAudioEndpointVolume = dev.Activate(CLSCTX_ALL, None)?;
@@ -150,7 +150,7 @@ pub fn screen_speaker_bleed() -> Option<f32> {
             }
             let master = vol.GetMasterVolumeLevelScalar()?.clamp(0.0, 1.0);
             let bleed = (peak * master).clamp(0.0, 1.0);
-            if bleed > 0.015 {
+            if bleed > 0.06 {
                 Ok(Some(bleed))
             } else {
                 Ok(None)

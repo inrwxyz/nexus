@@ -726,19 +726,12 @@ fn draw_companion(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -
 fn draw_scrcpy(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f32 {
     let t = st.theme.clone();
     let on = st.settings.module_enabled("scrcpy");
-    let status_sub = if st.mirror_running {
-        "Mirroring active".to_string()
-    } else if st.mirror_checking {
-        "Checking USB and Wi-Fi ADB devices…".to_string()
-    } else if let Some(d) = st.mirror_devices.first() {
-        if d.model.is_empty() {
-            d.serial.clone()
-        } else {
-            d.model.clone()
-        }
-    } else {
-        st.mirror_status.clone()
-    };
+    let status_sub = mirror_status_subtitle(
+        st.mirror_running,
+        st.mirror_checking,
+        &st.mirror_devices,
+        &st.mirror_status,
+    );
     y = draw_switch_row(d2d, st, x, y, w, "Enable Screen Mirror", Some(&status_sub), on, true, HitAction::ToggleModule("scrcpy"));
 
     if let Some((sz, bits)) = st.mirror_qr.clone() {
@@ -1695,6 +1688,35 @@ fn draw_segmented_u32<F>(
     }
 }
 
+fn mirror_status_subtitle(
+    running: bool,
+    checking: bool,
+    devices: &[nexus_mirror_engine::DeviceInfo],
+    status: &str,
+) -> String {
+    let low = status.to_lowercase();
+    let is_err = low.contains("failed")
+        || low.contains("error")
+        || low.contains("timed out")
+        || low.contains("exited")
+        || low.contains("not found");
+    if running {
+        "Mirroring active".to_string()
+    } else if checking {
+        "Checking USB and Wi-Fi ADB devices…".to_string()
+    } else if is_err {
+        status.to_string()
+    } else if let Some(d) = devices.first() {
+        if d.model.is_empty() {
+            d.serial.clone()
+        } else {
+            d.model.clone()
+        }
+    } else {
+        status.to_string()
+    }
+}
+
 fn usb_cable_status(devices: &[nexus_mirror_engine::DeviceInfo], checking: bool) -> (&'static str, bool) {
     if devices.iter().any(|d| !d.is_wireless && d.state == "device") {
         ("Connected via USB cable", true)
@@ -1711,7 +1733,7 @@ fn usb_cable_status(devices: &[nexus_mirror_engine::DeviceInfo], checking: bool)
 
 #[cfg(test)]
 mod tests {
-    use super::usb_cable_status;
+    use super::{mirror_status_subtitle, usb_cable_status};
     use nexus_mirror_engine::DeviceInfo;
 
     fn dev(serial: &str, state: &str, is_wireless: bool) -> DeviceInfo {
@@ -1744,6 +1766,23 @@ mod tests {
                 false
             ),
             ("Connected via USB cable", true)
+        );
+    }
+
+    #[test]
+    fn mirror_status_subtitle_surfaces_errors_even_when_connected() {
+        let devs = [dev("RE608EL1", "device", false)];
+        assert_eq!(
+            mirror_status_subtitle(false, false, &devs, "Screen Mirror failed: socket closed"),
+            "Screen Mirror failed: socket closed"
+        );
+        assert_eq!(
+            mirror_status_subtitle(false, false, &devs, "Not running"),
+            "Phone"
+        );
+        assert_eq!(
+            mirror_status_subtitle(true, false, &devs, "Screen Mirror failed: stale"),
+            "Mirroring active"
         );
     }
 }

@@ -402,9 +402,12 @@ pub async fn launch_mirror(
         .name("nexus-mirror-watchdog".to_string())
         .spawn(move || {
             while let Some(strong) = handle_weak.upgrade() {
-                if !strong.is_running() || strong.stop_flag.load(Ordering::Relaxed) {
+                let intentional_stop = strong.stop_flag.load(Ordering::Relaxed);
+                if !strong.is_running() || intentional_stop {
                     strong.stop();
-                    crate::events::emit_scrcpy_stopped();
+                    if !intentional_stop {
+                        crate::events::emit_scrcpy_stopped();
+                    }
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(120));

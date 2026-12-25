@@ -8,9 +8,9 @@ use std::collections::VecDeque;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::mpsc::{self, Receiver};
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 use std::time::{Duration, Instant};
 
@@ -92,11 +92,46 @@ impl NoiseTracker {
     }
 }
 
+const WAKE_SILENCE_MS: u64 = 340;
+const WAKE_MAX_SECS: f32 = 3.0;
+const MAX_PENDING_WAKE_JOBS: usize = 4;
+
 struct WakeSttJob {
     gen: u64,
     audio: Vec<f32>,
+    peak: f32,
     speaker_bleed_active: bool,
     audio_secs: f32,
+}
+
+#[derive(Default)]
+struct WakeSttQueue {
+    jobs: VecDeque<WakeSttJob>,
+    closed: bool,
+}
+
+impl WakeSttQueue {
+    fn push_prioritized(&mut self, job: WakeSttJob) {
+        if self.jobs.len() >= MAX_PENDING_WAKE_JOBS {
+            if let Some((min_idx, _)) = self
+                .jobs
+                .iter()
+                .enumerate()
+                .min_by(|a, b| a.1.peak.partial_cmp(&b.1.peak).unwrap_or(std::cmp::Ordering::Equal))
+            {
+                if job.peak >= self.jobs[min_idx].peak * 0.85 {
+                    self.jobs.remove(min_idx);
+                    self.jobs.push_back(job);
+                }
+            }
+            return;
+        }
+        self.jobs.push_back(job);
+    }
+
+    fn clear_stale(&mut self, cur_gen: u64) {
+        self.jobs.retain(|j| j.gen == cur_gen);
+    }
 }
 
 struct WakeSttResult {
@@ -122,11 +157,22 @@ pub struct Voice {
 
     agent: ureq::Agent,
 
-    wake_stt_tx: SyncSender<WakeSttJob>,
+    wake_stt_queue: Arc<(Mutex<WakeSttQueue>, Condvar)>,
 
     wake_stt_rx: Receiver<WakeSttResult>,
 
     wake_stt_gen: Arc<AtomicU64>,
+}
+
+impl Drop for Voice {
+    fn drop(&mut self) {
+        let (lock, cv) = &*self.wake_stt_queue;
+        if let Ok(mut q) = lock.lock() {
+            q.closed = true;
+            q.jobs.clear();
+            cv.notify_all();
+        }
+    }
 }
 
 fn build_stream<T>(
@@ -378,35 +424,47 @@ impl Voice {
 
         let agent = ureq::builder().timeout(Duration::from_secs(5)).build();
         let worker_agent = agent.clone();
-        let (wake_stt_tx, job_rx) = mpsc::sync_channel::<WakeSttJob>(2);
+        let wake_stt_queue = Arc::new((Mutex::new(WakeSttQueue::default()), Condvar::new()));
+        let worker_queue = wake_stt_queue.clone();
         let (res_tx, wake_stt_rx) = mpsc::channel::<WakeSttResult>();
         let wake_stt_gen = Arc::new(AtomicU64::new(0));
         let worker_gen = wake_stt_gen.clone();
 
         std::thread::Builder::new()
             .name("NexusWakeStt".to_string())
-            .spawn(move || {
-                while let Ok(job) = job_rx.recv() {
-                    if job.gen != worker_gen.load(Ordering::Acquire) {
-                        continue;
+            .spawn(move || loop {
+                let job = {
+                    let (lock, cv) = &*worker_queue;
+                    let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        if let Some(j) = q.jobs.pop_front() {
+                            break j;
+                        }
+                        if q.closed {
+                            return;
+                        }
+                        q = cv.wait(q).unwrap_or_else(|e| e.into_inner());
                     }
-                    let t = Instant::now();
-                    let res = post_google(&worker_agent, &job.audio);
-                    if job.gen != worker_gen.load(Ordering::Acquire) {
-                        continue;
-                    }
-                    if res_tx
-                        .send(WakeSttResult {
-                            gen: job.gen,
-                            res,
-                            speaker_bleed_active: job.speaker_bleed_active,
-                            audio_secs: job.audio_secs,
-                            took_secs: t.elapsed().as_secs_f32(),
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
+                };
+                if job.gen != worker_gen.load(Ordering::Acquire) {
+                    continue;
+                }
+                let t = Instant::now();
+                let res = post_google(&worker_agent, &job.audio);
+                if job.gen != worker_gen.load(Ordering::Acquire) {
+                    continue;
+                }
+                if res_tx
+                    .send(WakeSttResult {
+                        gen: job.gen,
+                        res,
+                        speaker_bleed_active: job.speaker_bleed_active,
+                        audio_secs: job.audio_secs,
+                        took_secs: t.elapsed().as_secs_f32(),
+                    })
+                    .is_err()
+                {
+                    break;
                 }
             })
             .map_err(|e| format!("could not start wake STT worker: {e}"))?;
@@ -428,7 +486,7 @@ impl Voice {
 
             agent,
 
-            wake_stt_tx,
+            wake_stt_queue,
 
             wake_stt_rx,
 
@@ -495,7 +553,10 @@ impl Voice {
     // Clear ring/active buffers and invalidate any in-flight wake STT results.
 
     pub fn reset_buffers(&self) {
-        self.wake_stt_gen.fetch_add(1, Ordering::AcqRel);
+        let next_gen = self.wake_stt_gen.fetch_add(1, Ordering::AcqRel) + 1;
+        if let Ok(mut q) = self.wake_stt_queue.0.lock() {
+            q.clear_stale(next_gen);
+        }
         while self.wake_stt_rx.try_recv().is_ok() {}
 
         if let Ok(mut r) = self.ring_buf.lock() {
@@ -592,12 +653,12 @@ impl Voice {
             let mut eff_trigger = base_trigger;
             let mut eff_sustain = noise.sustain_threshold();
 
-            // Gentle speaker-bleed guard: protects against false hits without making the mic hard to trigger.
+            // Gentle speaker-bleed guard: only activates when external speakers play audibly loud audio.
             let mut bleed_now = false;
             if (rms > base_trigger || speech_started) && on_level.is_none() {
                 if let Some(bleed) = crate::audio_native::screen_speaker_bleed() {
                     bleed_now = true;
-                    eff_trigger = base_trigger.max((0.009 + bleed * 0.02).clamp(0.009, 0.016));
+                    eff_trigger = base_trigger.max((0.009 + bleed * 0.015).clamp(0.009, 0.015));
                     eff_sustain = eff_sustain.max(eff_trigger * 0.72);
                 }
             }
@@ -678,9 +739,11 @@ impl Voice {
 
                     let peak = audio.iter().fold(0.0f32, |m, x| m.max(x.abs()));
 
-                    // Drop only tiny clicks/glitches (restores v2.0.5 normal-volume wake sensitivity).
+                    // Drop only tiny clicks/glitches; avoid raising noise floor on soft short utterances.
                     if audio_secs < min_audio_secs || peak < eff_trigger * 0.55 {
-                        noise.observe_false_trigger(peak * 0.4);
+                        if audio_secs < 0.10 {
+                            noise.observe_false_trigger(peak * 0.35);
+                        }
                         speech_started = false;
                         speaker_bleed_active = false;
                         continue;
@@ -688,12 +751,17 @@ impl Voice {
 
                     if async_wake_stt {
                         let gen = self.wake_stt_gen.load(Ordering::Acquire);
-                        let _ = self.wake_stt_tx.try_send(WakeSttJob {
-                            gen,
-                            audio,
-                            speaker_bleed_active,
-                            audio_secs,
-                        });
+                        let (lock, cv) = &*self.wake_stt_queue;
+                        if let Ok(mut q) = lock.lock() {
+                            q.push_prioritized(WakeSttJob {
+                                gen,
+                                audio,
+                                peak,
+                                speaker_bleed_active,
+                                audio_secs,
+                            });
+                            cv.notify_one();
+                        }
                         speech_started = false;
                         speaker_bleed_active = false;
                         continue;
@@ -728,10 +796,10 @@ impl Voice {
         }
     }
 
-    // Wake listener: overlaps Google STT on a worker thread so there is zero deaf window
-    // between consecutive "Hey Jarvis" attempts, with snappy 220ms cutoff and short 2.6s cap.
+    // Wake listener: overlaps Google STT on a worker thread with a 340ms cutoff so natural
+    // pauses inside "Hey Jarvis" are never split into two clips.
     pub fn wait_for_wake_word(&self) -> Result<Option<Heard>, String> {
-        self.listen_internal(220, 220, 2.6, 0.14, None, true)
+        self.listen_internal(WAKE_SILENCE_MS, WAKE_SILENCE_MS, WAKE_MAX_SECS, 0.14, None, true)
     }
 
     // Command listener: responsive 500ms initial pause cutoff, expanding to 850ms / 14s for long chains.
@@ -812,5 +880,34 @@ mod tests {
         }
         assert!(nt.trigger_threshold() <= 0.022);
         assert!(nt.trigger_threshold() >= 0.005);
+    }
+
+    #[test]
+    fn wake_queue_evicts_weakest_noise_instead_of_dropping_speech() {
+        let mut q = WakeSttQueue::default();
+        for (i, peak) in [0.008f32, 0.007, 0.009, 0.008].into_iter().enumerate() {
+            q.push_prioritized(WakeSttJob {
+                gen: 1,
+                audio: vec![i as f32],
+                peak,
+                speaker_bleed_active: false,
+                audio_secs: 0.4,
+            });
+        }
+        assert_eq!(q.jobs.len(), MAX_PENDING_WAKE_JOBS);
+        // Stronger wake speech must replace the weakest pending noise job (peak 0.007).
+        q.push_prioritized(WakeSttJob {
+            gen: 1,
+            audio: vec![99.0],
+            peak: 0.045,
+            speaker_bleed_active: false,
+            audio_secs: 0.8,
+        });
+        assert_eq!(q.jobs.len(), MAX_PENDING_WAKE_JOBS);
+        assert!(q.jobs.iter().any(|j| (j.peak - 0.045).abs() < f32::EPSILON));
+        assert!(q.jobs.iter().all(|j| (j.peak - 0.007).abs() > f32::EPSILON));
+        const {
+            assert!(WAKE_SILENCE_MS >= 320);
+        }
     }
 }

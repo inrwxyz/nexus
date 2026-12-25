@@ -13,6 +13,7 @@ use serde::Deserialize;
 
 static MIRROR: Mutex<Option<Arc<super::mirror::MirrorHandle>>> = Mutex::new(None);
 static MIRROR_META: Mutex<Option<ActiveMirrorMeta>> = Mutex::new(None);
+static MIRROR_GEN: AtomicU64 = AtomicU64::new(0);
 static ADB: Mutex<Option<AdbClient>> = Mutex::new(None);
 static SCRCPY_ENABLED: AtomicBool = AtomicBool::new(false);
 static LAST_AUTO_SAVED: Mutex<Option<(String, u16)>> = Mutex::new(None);
@@ -303,11 +304,32 @@ fn sanitize_opts(opts: &StartOpts) -> (u16, u8, u32, u16, String, bool, bool) {
     (max_size, max_fps, bitrate_mbps, audio_buf, audio_codec, audio_enabled, audio_dup)
 }
 
+fn take_and_stop_active_mirror() {
+    if let Some(handle) = MIRROR.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        handle.stop();
+    }
+    if let Ok(mut m) = MIRROR_META.lock() {
+        *m = None;
+    }
+}
+
+fn is_current_mirror_gen(gen: u64) -> bool {
+    MIRROR_GEN.load(Ordering::SeqCst) == gen
+}
+
 pub async fn sc_start(opts: StartOpts) -> Result<String, String> {
     ensure_enabled()?;
+    // Claim a unique launch generation and stop any existing window immediately so concurrent
+    // Start/Restart/live-update calls can never open two mirror windows.
+    let my_gen = MIRROR_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    take_and_stop_active_mirror();
+
     let mut target_serial = opts.serial.clone();
     if target_serial.as_deref().unwrap_or("").is_empty() {
         if let Ok(devs) = sc_devices().await {
+            if !is_current_mirror_gen(my_gen) {
+                return Ok("cancelled".into());
+            }
             let mut connected: Vec<_> = devs.into_iter().filter(|d| d.state == "device").collect();
             // Prioritize USB first, then standard :5555 Wi-Fi, then TLS
             connected.sort_by(|a, b| {
@@ -324,7 +346,9 @@ pub async fn sc_start(opts: StartOpts) -> Result<String, String> {
         }
     }
 
-    sc_stop(); // never keep two mirror windows
+    if !is_current_mirror_gen(my_gen) {
+        return Ok("cancelled".into());
+    }
 
     let (max_size, max_fps, bitrate_mbps, audio_buf, audio_codec, audio_enabled, audio_dup) =
         sanitize_opts(&opts);
@@ -348,6 +372,14 @@ pub async fn sc_start(opts: StartOpts) -> Result<String, String> {
         .await
         .map_err(|e| format!("Screen Mirror failed: {e}"))?;
 
+    if !is_current_mirror_gen(my_gen) {
+        let mut stale = session;
+        crate::runtime::spawn(async move {
+            stale.shutdown().await;
+        });
+        return Ok("cancelled".into());
+    }
+
     let handle = super::mirror::launch_mirror(
         session,
         opts.turn_screen_off,
@@ -356,7 +388,19 @@ pub async fn sc_start(opts: StartOpts) -> Result<String, String> {
     )
     .await?;
 
-    *MIRROR.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+    let prev = {
+        let mut slot = MIRROR.lock().unwrap_or_else(|e| e.into_inner());
+        if !is_current_mirror_gen(my_gen) {
+            drop(slot);
+            handle.stop();
+            return Ok("cancelled".into());
+        }
+        slot.replace(handle)
+    };
+    if let Some(old) = prev {
+        old.stop();
+    }
+
     *MIRROR_META.lock().unwrap_or_else(|e| e.into_inner()) = Some(ActiveMirrorMeta {
         serial: target_serial,
         max_size,
@@ -425,12 +469,8 @@ pub async fn sc_live_update(mut opts: StartOpts) -> Result<(), String> {
 }
 
 pub fn sc_stop() {
-    if let Some(handle) = MIRROR.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        handle.stop();
-    }
-    if let Ok(mut m) = MIRROR_META.lock() {
-        *m = None;
-    }
+    MIRROR_GEN.fetch_add(1, Ordering::SeqCst);
+    take_and_stop_active_mirror();
 }
 
 pub fn sc_active() -> bool {
@@ -618,5 +658,13 @@ mod tests {
         s.modules.insert("scrcpy".to_string(), ModuleState { enabled: false });
         sync_with_settings(&s);
         assert!(!is_enabled());
+    }
+
+    #[test]
+    fn sc_stop_advances_generation_to_cancel_stale_starts() {
+        let g1 = MIRROR_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+        assert!(is_current_mirror_gen(g1));
+        sc_stop();
+        assert!(!is_current_mirror_gen(g1));
     }
 }
