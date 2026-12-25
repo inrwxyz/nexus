@@ -677,19 +677,6 @@ impl WindowCtx {
                     post_async(hwnd, AsyncMsg::MirrorAction(res));
                 });
             }
-            HitAction::MirrorStartUsb => {
-                if !self.st.settings.module_enabled("scrcpy") {
-                    self.show_toast("Enable Screen Mirror first");
-                    return;
-                }
-                let opts = self.st.mirror_prefs.to_opts(None);
-                let hwnd = self.hwnd;
-                self.st.mirror_status = "Starting USB mirror…".to_string();
-                crate::runtime::spawn(async move {
-                    let res = scrcpy::sc_start(opts).await;
-                    post_async(hwnd, AsyncMsg::MirrorAction(res));
-                });
-            }
             HitAction::MirrorQrToggle => {
                 if self.st.mirror_qr.is_some() {
                     scrcpy::sc_qr_cancel();
@@ -749,7 +736,7 @@ impl WindowCtx {
                     self.show_toast("Enable Screen Mirror first");
                     return;
                 } else {
-                    let serial = self.st.mirror_devices.first().map(|d| d.serial.clone());
+                    let serial = preferred_mirror_serial(&self.st.mirror_devices);
                     let opts = self.st.mirror_prefs.to_opts(serial);
                     let hwnd = self.hwnd;
                     self.st.mirror_status = "Starting mirror…".to_string();
@@ -1522,6 +1509,14 @@ fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+fn preferred_mirror_serial(devices: &[nexus_mirror_engine::DeviceInfo]) -> Option<String> {
+    devices
+        .iter()
+        .filter(|d| d.state == "device")
+        .min_by_key(|d| (d.is_wireless, !d.serial.ends_with(":5555")))
+        .map(|d| d.serial.clone())
+}
+
 fn read_clipboard_text(hwnd: HWND) -> Option<String> {
     use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
     use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
@@ -2084,5 +2079,43 @@ unsafe extern "system" fn main_wnd_proc(
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preferred_mirror_serial;
+    use nexus_mirror_engine::DeviceInfo;
+
+    fn dev(serial: &str, state: &str, is_wireless: bool) -> DeviceInfo {
+        DeviceInfo {
+            serial: serial.to_string(),
+            state: state.to_string(),
+            model: "Phone".to_string(),
+            is_wireless,
+        }
+    }
+
+    #[test]
+    fn preferred_mirror_serial_prioritizes_ready_usb_then_5555() {
+        assert_eq!(preferred_mirror_serial(&[]), None);
+        assert_eq!(
+            preferred_mirror_serial(&[dev("RE608EL1", "unauthorized", false)]),
+            None
+        );
+        assert_eq!(
+            preferred_mirror_serial(&[
+                dev("192.168.1.10:37123", "device", true),
+                dev("192.168.1.10:5555", "device", true),
+            ]),
+            Some("192.168.1.10:5555".to_string())
+        );
+        assert_eq!(
+            preferred_mirror_serial(&[
+                dev("192.168.1.10:5555", "device", true),
+                dev("RE608EL1", "device", false),
+            ]),
+            Some("RE608EL1".to_string())
+        );
     }
 }

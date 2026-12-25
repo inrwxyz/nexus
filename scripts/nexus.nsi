@@ -61,7 +61,7 @@ Section "${APPNAME} (Required)" SecMain
   File "..\aliases.json"
 
   SetOutPath "$INSTDIR\assets"
-  File /r "..\assets\*.*"
+  File /r /x "screenshots" "..\assets\*.*"
 
   CreateDirectory "$SMPROGRAMS\Nexus"
   CreateShortcut "$SMPROGRAMS\Nexus\Nexus.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0

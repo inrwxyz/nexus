@@ -11,6 +11,20 @@
 
 Nexus combines local Windows controls, voice automation, Circle to Search, Phone Link, and ADB screen mirroring inside a native Direct2D desktop app (no WebView2 runtime required) with `Dark`, `Light`, and `System` themes.
 
+## Preview
+
+<div align="center">
+  <img src="assets/screenshots/nexus-showcase.gif" width="840" alt="Nexus v2.2.0 animated showcase" />
+</div>
+
+<details>
+  <summary>Static overview collage</summary>
+  <br />
+  <div align="center">
+    <img src="assets/screenshots/nexus-overview.png" width="840" alt="Nexus v2.2.0 overview collage" />
+  </div>
+</details>
+
 ## Features
 
 - **Voice Automation**:
@@ -21,6 +35,7 @@ Nexus combines local Windows controls, voice automation, Circle to Search, Phone
   - **Speech Recognition & Privacy Notice:** Speech-to-text uses Google's **unofficial Chromium v2 speech endpoint** (with no official SLA or guarantee). When Voice Command is enabled, captured speech after gating checks is sent for transcription. Leave Voice disabled or mute the microphone at any time if you do not want audio sent externally.
 - **Circle to Search (Native Direct2D Overlay)**:
   - Active-monitor freeze overlay with freehand lasso selection, draggable tool rail, offline Windows OCR, in-place or web Google Translate, Google Lens visual search, and WASAPI loopback music recognition.
+  - **Known OCR Limitation:** Offline recognition relies on the built-in Windows OCR engine (`Windows.Media.Ocr`), which works best on light/white backgrounds. Text on dark or black backgrounds may be missed or misread due to this built-in Windows OCR limitation; dark-surface fallback passes improve some cases but do not fully resolve it.
 - **Phone Link (`NexusCompanion` Android App)**:
   - Local Wi-Fi QR pairing with instant unpair sync and synced phone wallpaper preview.
   - Wireless UDP trackpad, keyboard relay, background clipboard sync (text, links, images), PC-to-phone audio, and remote power controls.

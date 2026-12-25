@@ -451,7 +451,20 @@ fn draw_page_header(d2d: &mut D2d, st: &mut UiState, x: f32, y: f32, w: f32) {
                 draw_button(d2d, st, br, lbl, BtnStyle::Accent, HitAction::ToggleCompanionQr);
             }
         }
-        Tab::Scrcpy => {}
+        Tab::Scrcpy if st.settings.module_enabled("scrcpy") || st.mirror_running => {
+            let start_lbl = if st.mirror_running { "Stop" } else { "Start" };
+            let s_r = Rect::new(x + w - 62.0, y + 2.0, 62.0, 25.0);
+            let r_r = Rect::new(s_r.x - 76.0, y + 2.0, 68.0, 25.0);
+            draw_button(d2d, st, r_r, "Refresh", BtnStyle::Neutral, HitAction::MirrorRefresh);
+            draw_button(
+                d2d,
+                st,
+                s_r,
+                start_lbl,
+                if st.mirror_running { BtnStyle::Danger } else { BtnStyle::Accent },
+                HitAction::MirrorStartStop,
+            );
+        }
         _ => {}
     }
 }
@@ -744,23 +757,23 @@ fn draw_scrcpy(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f
     y += 10.0;
     y = draw_section_label(d2d, &t, x, y, "Connection");
 
-    // Integrated ADB status row with Refresh (removes duplicate header Start button)
+    // Read-only ADB status row (Start/Stop and Refresh live in the page header above)
     let row_y = y;
     let adb_msg = if st.mirror_checking {
         "Scanning USB & Wi-Fi ADB devices…".to_string()
     } else if st.mirror_devices.is_empty() {
         "No ADB device connected".to_string()
     } else {
-        format!("{} device(s) ready", st.mirror_devices.len())
+        let ready = st.mirror_devices.iter().filter(|d| d.state == "device").count();
+        if ready == 0 {
+            format!("{} device(s) detected (unauthorized/offline)", st.mirror_devices.len())
+        } else {
+            format!("{ready} device(s) ready")
+        }
     };
     y = draw_row_shell(d2d, st, x, y, w, 40.0, false);
     d2d.draw_text("ADB Status", x, row_y, 120.0, 40.0, 12.5, t.text_bright, false, TextAlign::Left, true);
-    d2d.draw_text(&adb_msg, x + 98.0, row_y, w - 270.0, 40.0, 11.5, t.text_dim, false, TextAlign::Left, true);
-    let r_r = Rect::new(x + w - 70.0, row_y + 7.5, 70.0, 25.0);
-    draw_button(d2d, st, r_r, "Refresh", BtnStyle::Neutral, HitAction::MirrorRefresh);
-    if st.mirror_running {
-        draw_button(d2d, st, Rect::new(r_r.x - 68.0, row_y + 7.5, 62.0, 25.0), "Stop", BtnStyle::Danger, HitAction::MirrorStartStop);
-    }
+    d2d.draw_text(&adb_msg, x + 110.0, row_y, w - 110.0, 40.0, 11.5, t.text_dim, false, TextAlign::Right, true);
 
     if let Some(d) = st.mirror_devices.first().cloned() {
         let row_y = y;
@@ -776,8 +789,16 @@ fn draw_scrcpy(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f
 
     let row_y = y;
     y = draw_row_shell(d2d, st, x, y, w, 36.0, false);
-    d2d.draw_text("USB cable", x, row_y, 200.0, 36.0, 12.5, t.text_bright, false, TextAlign::Left, true);
-    draw_button(d2d, st, Rect::new(x + w - 64.0, row_y + 5.5, 64.0, 25.0), "Start", BtnStyle::Neutral, HitAction::MirrorStartUsb);
+    d2d.draw_text("USB cable", x, row_y, 140.0, 36.0, 12.5, t.text_bright, false, TextAlign::Left, true);
+    let (usb_msg, usb_ok) = usb_cable_status(&st.mirror_devices, st.mirror_checking);
+    let usb_col = if usb_ok {
+        t.ok
+    } else if usb_msg == "Connected wirelessly" || usb_msg.starts_with("USB detected") {
+        t.text_muted
+    } else {
+        t.text_dim
+    };
+    d2d.draw_text(usb_msg, x + 130.0, row_y, w - 130.0, 36.0, 11.5, usb_col, false, TextAlign::Right, true);
 
     let row_y = y;
     y = draw_row_shell(d2d, st, x, y, w, 36.0, false);
@@ -1671,5 +1692,58 @@ fn draw_segmented_u32<F>(
         d2d.draw_text(lbl, ir.x + 2.0, ir.y, ir.w - 4.0, ir.h, 11.5, col, active, TextAlign::Center, true);
         st.push_hit(ir, make_action(val));
         cx += iw + gap;
+    }
+}
+
+fn usb_cable_status(devices: &[nexus_mirror_engine::DeviceInfo], checking: bool) -> (&'static str, bool) {
+    if devices.iter().any(|d| !d.is_wireless && d.state == "device") {
+        ("Connected via USB cable", true)
+    } else if devices.iter().any(|d| d.is_wireless && d.state == "device") {
+        ("Connected wirelessly", false)
+    } else if devices.iter().any(|d| !d.is_wireless) {
+        ("USB detected — authorize on phone", false)
+    } else if checking {
+        ("Checking…", false)
+    } else {
+        ("Not connected", false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::usb_cable_status;
+    use nexus_mirror_engine::DeviceInfo;
+
+    fn dev(serial: &str, state: &str, is_wireless: bool) -> DeviceInfo {
+        DeviceInfo {
+            serial: serial.to_string(),
+            state: state.to_string(),
+            model: "Phone".to_string(),
+            is_wireless,
+        }
+    }
+
+    #[test]
+    fn usb_cable_status_reports_transport_accurately() {
+        assert_eq!(usb_cable_status(&[], false), ("Not connected", false));
+        assert_eq!(usb_cable_status(&[], true), ("Checking…", false));
+        assert_eq!(
+            usb_cable_status(&[dev("192.168.1.10:5555", "device", true)], false),
+            ("Connected wirelessly", false)
+        );
+        assert_eq!(
+            usb_cable_status(&[dev("RE608EL1", "unauthorized", false)], false),
+            ("USB detected — authorize on phone", false)
+        );
+        assert_eq!(
+            usb_cable_status(
+                &[
+                    dev("192.168.1.10:5555", "device", true),
+                    dev("RE608EL1", "device", false),
+                ],
+                false
+            ),
+            ("Connected via USB cable", true)
+        );
     }
 }

@@ -18,6 +18,8 @@ use windows_sys::Win32::System::Threading::{
 
 pub const MAX_SHORTCUTS: usize = 9;
 pub const MAX_QUICK_LINKS: usize = 3;
+pub const RECORDER_LAUNCH_TARGET: &str =
+    "shell:AppsFolder\\Microsoft.WindowsSoundRecorder_8wekyb3d8bbwe!App";
 
 pub const BUILTIN_SHORTCUTS: &[(&str, &str)] = &[
     ("cts", "Circle to Search"),
@@ -536,7 +538,9 @@ pub fn launch_shortcut(id: &str) {
             let _ = Command::new("explorer.exe").arg("ms-screenclip:").spawn();
         }
         "recorder" => {
-            let _ = Command::new("explorer.exe").arg("ms-soundrecorder:").spawn();
+            let _ = Command::new("explorer.exe")
+                .arg(RECORDER_LAUNCH_TARGET)
+                .spawn();
         }
         "calendar" => {
             let _ = Command::new("explorer.exe").arg("outlookcal:").spawn();
@@ -635,5 +639,14 @@ mod tests {
         assert_eq!(format_speed_pair(43.3 * 1024.0, "↑"), ("43.3".to_string(), "↑ KB/s".to_string()));
         assert_eq!(format_speed_pair(1.4 * 1024.0 * 1024.0, "↓"), ("1.4".to_string(), "↓ MB/s".to_string()));
         assert_eq!(format_speed_short(28.0 * 1024.0 * 1024.0), "28M");
+    }
+
+    #[test]
+    fn recorder_uses_windows_sound_recorder_aumid() {
+        assert_eq!(
+            RECORDER_LAUNCH_TARGET,
+            "shell:AppsFolder\\Microsoft.WindowsSoundRecorder_8wekyb3d8bbwe!App"
+        );
+        assert!(!RECORDER_LAUNCH_TARGET.contains("ms-soundrecorder"));
     }
 }

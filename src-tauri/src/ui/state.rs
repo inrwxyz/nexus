@@ -131,7 +131,6 @@ pub enum HitAction {
     // Screen Mirror
     MirrorRefresh,
     MirrorRemoveDevice(String),
-    MirrorStartUsb,
     MirrorQrToggle,
     MirrorConnectIp,
     MirrorMakePermanent(String),
