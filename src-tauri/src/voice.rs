@@ -58,10 +58,10 @@ pub struct NoiseTracker {
 
 impl NoiseTracker {
     pub fn new(base_threshold: f32) -> Self {
-        let base = base_threshold.clamp(0.008, 0.026);
+        let base = base_threshold.clamp(0.005, 0.022);
         Self {
             base_threshold: base,
-            ambient_floor: base / 1.85,
+            ambient_floor: base / 1.45,
         }
     }
 
@@ -75,20 +75,20 @@ impl NoiseTracker {
 
     /// Gently nudges the floor upward after a brief noise spike without ever making the mic deaf.
     pub fn observe_false_trigger(&mut self, level_rms: f32) {
-        let clamped = level_rms.clamp(0.0, 0.015);
+        let clamped = level_rms.clamp(0.0, 0.012);
         if clamped > self.ambient_floor {
-            self.ambient_floor = self.ambient_floor * 0.80 + clamped * 0.20;
+            self.ambient_floor = self.ambient_floor * 0.85 + clamped * 0.15;
         }
     }
 
     pub fn trigger_threshold(&self) -> f32 {
         self.base_threshold
-            .max(self.ambient_floor * 1.85)
-            .clamp(0.008, 0.026)
+            .max(self.ambient_floor * 1.45)
+            .clamp(0.005, 0.022)
     }
 
     pub fn sustain_threshold(&self) -> f32 {
-        (self.trigger_threshold() * 0.78).max(self.ambient_floor * 1.35)
+        (self.trigger_threshold() * 0.72).max(self.ambient_floor * 1.15)
     }
 }
 
@@ -481,9 +481,8 @@ impl Voice {
 
         let ambient_floor = chunk_rms_list[idx.min(chunk_rms_list.len() - 1)];
 
-        // Dynamic multiplier: 1.85x keeps steady Realtek/laptop idle noise from stalling the loop
-        // while staying well below normal spoken RMS.
-        let calculated = (ambient_floor * 1.85).clamp(0.008, 0.022);
+        // Sensitive multiplier (matches v2.0.5 feel) so normal-volume "Hey Jarvis" triggers cleanly.
+        let calculated = (ambient_floor * 1.25).clamp(0.005, 0.016);
 
         self.threshold = calculated;
 
@@ -543,7 +542,6 @@ impl Voice {
         async_wake_stt: bool,
     ) -> Result<Option<Heard>, String> {
         let mut speech_started = false;
-        let mut hot_ticks = 0u8;
         let mut noise = NoiseTracker::new(self.threshold);
         let mut speaker_bleed_active = false;
 
@@ -594,13 +592,12 @@ impl Voice {
             let mut eff_trigger = base_trigger;
             let mut eff_sustain = noise.sustain_threshold();
 
-            // Gentle speaker-bleed flag: only activates strict prefix matching on unmuted external speakers
-            // without ever raising the mic threshold high enough to block real speech.
+            // Gentle speaker-bleed guard: protects against false hits without making the mic hard to trigger.
             let mut bleed_now = false;
             if (rms > base_trigger || speech_started) && on_level.is_none() {
                 if let Some(bleed) = crate::audio_native::screen_speaker_bleed() {
                     bleed_now = true;
-                    eff_trigger = base_trigger.max((0.012 + bleed * 0.04).clamp(0.012, 0.028));
+                    eff_trigger = base_trigger.max((0.009 + bleed * 0.02).clamp(0.009, 0.016));
                     eff_sustain = eff_sustain.max(eff_trigger * 0.72);
                 }
             }
@@ -626,14 +623,6 @@ impl Voice {
                     noise.observe_idle(rms);
                 }
                 if rms > eff_trigger {
-                    hot_ticks = hot_ticks.saturating_add(1);
-                } else {
-                    hot_ticks = 0;
-                    speaker_bleed_active = false;
-                }
-                // Require 2 consecutive 10ms ticks (20ms) above trigger so brief idle clicks never stall capture.
-                if hot_ticks >= 2 {
-                    hot_ticks = 0;
                     speech_started = true;
 
                     start_time = Instant::now();
@@ -689,9 +678,9 @@ impl Voice {
 
                     let peak = audio.iter().fold(0.0f32, |m, x| m.max(x.abs()));
 
-                    // Drop short clicks/low ambient bursts that would otherwise waste STT round-trips.
-                    if audio_secs < min_audio_secs || peak < eff_trigger * 1.45 {
-                        noise.observe_false_trigger(peak * 0.35);
+                    // Drop only tiny clicks/glitches (restores v2.0.5 normal-volume wake sensitivity).
+                    if audio_secs < min_audio_secs || peak < eff_trigger * 0.55 {
+                        noise.observe_false_trigger(peak * 0.4);
                         speech_started = false;
                         speaker_bleed_active = false;
                         continue;
@@ -803,25 +792,25 @@ mod tests {
 
     #[test]
     fn noise_tracker_adapts_above_steady_ambient_hum() {
-        let mut nt = NoiseTracker::new(0.008);
+        let mut nt = NoiseTracker::new(0.005);
         for _ in 0..80 {
-            nt.observe_idle(0.0079);
+            nt.observe_idle(0.0049);
         }
-        assert!(nt.trigger_threshold() > 0.011);
-        assert!(nt.sustain_threshold() > 0.008);
+        assert!(nt.trigger_threshold() > 0.0065);
+        assert!(nt.sustain_threshold() > 0.005);
 
-        nt.observe_false_trigger(0.014);
-        nt.observe_false_trigger(0.014);
-        assert!(nt.trigger_threshold() > 0.014);
+        nt.observe_false_trigger(0.009);
+        nt.observe_false_trigger(0.009);
+        assert!(nt.trigger_threshold() > 0.008);
     }
 
     #[test]
     fn noise_tracker_clamps_within_bounds() {
-        let mut nt = NoiseTracker::new(0.008);
+        let mut nt = NoiseTracker::new(0.005);
         for _ in 0..100 {
             nt.observe_idle(0.10);
         }
-        assert!(nt.trigger_threshold() <= 0.026);
-        assert!(nt.trigger_threshold() >= 0.008);
+        assert!(nt.trigger_threshold() <= 0.022);
+        assert!(nt.trigger_threshold() >= 0.005);
     }
 }

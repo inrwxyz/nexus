@@ -79,6 +79,8 @@ pub struct D2d {
     _dcomp_visual: IDCompositionVisual,
     pub rt: ID2D1DeviceContext,
     target_bmp: Option<ID2D1Bitmap1>,
+    swap_w: u32,
+    swap_h: u32,
     brush: ID2D1SolidColorBrush,
     formats: HashMap<FormatKey, IDWriteTextFormat>,
 }
@@ -227,6 +229,8 @@ impl D2d {
                 _dcomp_visual: dcomp_visual,
                 rt,
                 target_bmp: Some(target_bmp),
+                swap_w: w.max(1),
+                swap_h: h.max(1),
                 brush,
                 formats: HashMap::new(),
             })
@@ -249,18 +253,25 @@ impl D2d {
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
+        let nw = w.max(1);
+        let nh = h.max(1);
+        if nw == self.swap_w && nh == self.swap_h && self.target_bmp.is_some() {
+            return;
+        }
         unsafe {
             self.rt.SetTarget(None);
             self.target_bmp = None;
             let _ = self.swap_chain.ResizeBuffers(
                 2,
-                w.max(1),
-                h.max(1),
+                nw,
+                nh,
                 DXGI_FORMAT_B8G8R8A8_UNORM,
                 DXGI_SWAP_CHAIN_FLAG(0),
             );
             if let Ok(bmp) = bind_swapchain_target(&self.rt, &self.swap_chain) {
                 self.target_bmp = Some(bmp);
+                self.swap_w = nw;
+                self.swap_h = nh;
             }
         }
     }
@@ -755,6 +766,32 @@ impl D2d {
         }
     }
 
+    /// Creates a Direct2D bitmap from premultiplied 32-bit BGRA bytes preserving full alpha transparency.
+    pub fn create_pbgra_bitmap(&self, w: u32, h: u32, pbgra: &[u8]) -> Option<ID2D1Bitmap> {
+        let expected = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+        if pbgra.len() < expected || w == 0 || h == 0 {
+            return None;
+        }
+        let props = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        unsafe {
+            ID2D1RenderTarget::CreateBitmap(
+                &self.rt,
+                D2D_SIZE_U { width: w, height: h },
+                Some(pbgra.as_ptr() as *const _),
+                w * 4,
+                &props,
+            )
+            .ok()
+        }
+    }
+
     /// Creates a Direct2D bitmap directly from top-down 32-bit BGRA bytes (sets opaque alpha).
     pub fn create_bgra_bitmap(&self, w: u32, h: u32, bgra: &[u8]) -> Option<ID2D1Bitmap> {
         let expected = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
@@ -807,6 +844,18 @@ impl D2d {
             if iw == 0 || ih == 0 {
                 return None;
             }
+            // Convert to 32bppPBGRA BEFORE scaling so paletted/indexed PNG favicons decode reliably.
+            let conv_src = wic.CreateFormatConverter().ok()?;
+            conv_src
+                .Initialize(
+                    &frame,
+                    &GUID_WICPixelFormat32bppPBGRA,
+                    WICBitmapDitherTypeNone,
+                    None,
+                    0.0,
+                    WICBitmapPaletteTypeCustom,
+                )
+                .ok()?;
             let scale = (max_w as f32 / iw as f32)
                 .min(max_h as f32 / ih as f32)
                 .min(1.0);
@@ -814,7 +863,7 @@ impl D2d {
             let th = ((ih as f32 * scale).round() as u32).max(1);
             let scaler = wic.CreateBitmapScaler().ok()?;
             scaler
-                .Initialize(&frame, tw, th, WICBitmapInterpolationModeFant)
+                .Initialize(&conv_src, tw, th, WICBitmapInterpolationModeFant)
                 .ok()?;
             let conv = wic.CreateFormatConverter().ok()?;
             conv.Initialize(

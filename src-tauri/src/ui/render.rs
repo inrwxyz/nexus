@@ -8,6 +8,7 @@ use crate::ui::theme::Rgba;
 pub fn draw(d2d: &mut D2d, st: &mut UiState, win_w: f32, win_h: f32) {
     st.hits.clear();
     st.drag_regions.clear();
+    st.input_rects.clear();
 
     let t = st.theme.clone();
     d2d.begin(t.main_bg);
@@ -35,6 +36,7 @@ pub fn draw(d2d: &mut D2d, st: &mut UiState, win_w: f32, win_h: f32) {
     d2d.push_clip(list_clip.x, list_clip.y, list_clip.w, list_clip.h);
     let start_y = list_top - st.scroll_y;
     let end_y = match st.tab {
+        Tab::Home => draw_home(d2d, st, pad_x, start_y, inner_w),
         Tab::Voice => draw_voice(d2d, st, pad_x, start_y, inner_w),
         Tab::Commands => draw_commands(d2d, st, pad_x, start_y, inner_w),
         Tab::Search => draw_search(d2d, st, pad_x, start_y, inner_w),
@@ -62,9 +64,13 @@ pub fn draw(d2d: &mut D2d, st: &mut UiState, win_w: f32, win_h: f32) {
         d2d.fill_rect(win_w - 6.0, ty, 3.5, th, t.thumb);
     }
 
-    // Modal sits on top of page content and captures clicks
+    // Modals sit on top of page content and capture clicks
     if st.show_term_modal {
         draw_terminal_modal(d2d, st, win_w, win_h);
+    } else if st.home_show_shortcut_modal {
+        draw_add_shortcut_modal(d2d, st, win_w, win_h);
+    } else if st.home_show_link_modal {
+        draw_add_link_modal(d2d, st, win_w, win_h);
     }
 
     // Quiet bottom-center toast
@@ -137,8 +143,8 @@ fn draw_topbar(d2d: &mut D2d, st: &mut UiState, win_w: f32) {
         x += 35.0;
     }
 
-    // Draggable empty space + centered window label
-    let ctrl_left = win_w - 114.0;
+    // Draggable empty space + centered window label (no Maximize button on fixed window)
+    let ctrl_left = win_w - 76.0;
     if ctrl_left > x + 120.0 {
         let mid_txt = format!("Nexus · {}", st.tab.title());
         d2d.draw_text(
@@ -158,21 +164,16 @@ fn draw_topbar(d2d: &mut D2d, st: &mut UiState, win_w: f32) {
         st.drag_regions.push(Rect::new(x, 0.0, ctrl_left - x, TOP_BAR_H));
     }
 
-    // Window controls (—, □, ×)
-    let min_r = Rect::new(win_w - 114.0, 0.0, 38.0, TOP_BAR_H);
-    let max_r = Rect::new(win_w - 76.0, 0.0, 38.0, TOP_BAR_H);
+    // Window controls (—, × only — fixed compact window, no Maximize)
+    let min_r = Rect::new(win_w - 76.0, 0.0, 38.0, TOP_BAR_H);
     let cls_r = Rect::new(win_w - 38.0, 0.0, 38.0, TOP_BAR_H);
     if st.is_hovered(min_r) {
         d2d.fill_rect(min_r.x, min_r.y, min_r.w, min_r.h, t.ctrl_hover);
-    }
-    if st.is_hovered(max_r) {
-        d2d.fill_rect(max_r.x, max_r.y, max_r.w, max_r.h, t.ctrl_hover);
     }
     if st.is_hovered(cls_r) {
         d2d.fill_rect(cls_r.x, cls_r.y, cls_r.w, cls_r.h, Rgba::rgb(196, 43, 28));
     }
     d2d.draw_line(min_r.x + 14.0, 18.0, min_r.x + 24.0, 18.0, t.text_muted, 1.25);
-    d2d.stroke_rect(max_r.x + 14.0, 13.0, 10.0, 10.0, t.text_muted, 1.2);
     let ccol = if st.is_hovered(cls_r) {
         Rgba::rgb(255, 255, 255)
     } else {
@@ -181,13 +182,40 @@ fn draw_topbar(d2d: &mut D2d, st: &mut UiState, win_w: f32) {
     d2d.draw_line(cls_r.x + 14.0, 13.0, cls_r.x + 24.0, 23.0, ccol, 1.25);
     d2d.draw_line(cls_r.x + 24.0, 13.0, cls_r.x + 14.0, 23.0, ccol, 1.25);
     st.push_hit(min_r, HitAction::WinMinimize);
-    st.push_hit(max_r, HitAction::WinMaximize);
     st.push_hit(cls_r, HitAction::WinClose);
 }
 
 fn draw_tab_icon(d2d: &D2d, tab: Tab, cx: f32, cy: f32, col: Rgba) {
     let sw = 1.4;
     match tab {
+        Tab::Home => {
+            // Crisp monochrome house outline with doorway
+            d2d.stroke_polyline(
+                &[(cx - 6.4, cy - 0.6), (cx, cy - 6.2), (cx + 6.4, cy - 0.6)],
+                col,
+                sw,
+            );
+            d2d.stroke_polyline(
+                &[
+                    (cx - 4.6, cy - 1.4),
+                    (cx - 4.6, cy + 5.8),
+                    (cx + 4.6, cy + 5.8),
+                    (cx + 4.6, cy - 1.4),
+                ],
+                col,
+                sw,
+            );
+            d2d.stroke_polyline(
+                &[
+                    (cx - 1.6, cy + 5.8),
+                    (cx - 1.6, cy + 1.8),
+                    (cx + 1.6, cy + 1.8),
+                    (cx + 1.6, cy + 5.8),
+                ],
+                col,
+                sw,
+            );
+        }
         Tab::Voice => {
             // Crisp microphone capsule, U-cradle arc, stem, and base
             d2d.stroke_rounded(cx - 2.3, cy - 6.6, 4.6, 8.2, 2.3, col, sw);
@@ -221,21 +249,29 @@ fn draw_tab_icon(d2d: &D2d, tab: Tab, cx: f32, cy: f32, col: Rgba) {
             d2d.draw_line(cx - 1.5, cy + 4.4, cx + 1.5, cy + 4.4, col, sw);
         }
         Tab::Scrcpy => {
-            // Monitor outline opening cleanly around an overlapping phone bezel (no opaque mask box)
-            d2d.stroke_polyline(
-                &[
-                    (cx + 0.6, cy + 2.6),
-                    (cx - 6.6, cy + 2.6),
-                    (cx - 6.6, cy - 5.8),
-                    (cx + 4.4, cy - 5.8),
-                    (cx + 4.4, cy - 2.6),
-                ],
+            // Unmistakable Cast / Screen Mirror display frame with cast waves in lower-left corner
+            d2d.stroke_rounded(cx - 6.8, cy - 5.4, 13.6, 10.8, 1.6, col, sw);
+            d2d.fill_circle(cx - 4.1, cy + 2.8, 1.0, col);
+            d2d.stroke_arc(
+                (cx - 4.1, cy - 0.1),
+                (cx - 1.2, cy + 2.8),
+                2.9,
+                2.9,
+                false,
+                true,
                 col,
-                sw,
+                1.25,
             );
-            d2d.draw_line(cx - 1.6, cy + 2.6, cx - 1.6, cy + 5.6, col, sw);
-            d2d.draw_line(cx - 4.2, cy + 5.6, cx + 0.6, cy + 5.6, col, sw);
-            d2d.stroke_rounded(cx + 1.9, cy - 1.4, 4.9, 8.0, 1.1, col, sw);
+            d2d.stroke_arc(
+                (cx - 4.1, cy - 2.6),
+                (cx + 1.3, cy + 2.8),
+                5.4,
+                5.4,
+                false,
+                true,
+                col,
+                1.25,
+            );
         }
         Tab::System => {
             // Smooth 6-tooth vector gear polygon + center bore
@@ -275,56 +311,17 @@ fn draw_tab_icon(d2d: &D2d, tab: Tab, cx: f32, cy: f32, col: Rgba) {
 fn draw_bottombar(d2d: &mut D2d, st: &mut UiState, win_w: f32, win_h: f32) {
     let t = st.theme.clone();
     let y = win_h - BOT_BAR_H;
-    let cy = y + BOT_BAR_H * 0.5;
     d2d.fill_rect(0.0, y, win_w, BOT_BAR_H, t.bot_bg);
     d2d.draw_line(0.0, y + 0.5, win_w, y + 0.5, t.divider, 1.0);
 
-    let voice_on = st.settings.module_enabled("voice");
-    let (vdot, vlbl) = if !voice_on {
-        (t.text_dim.with_alpha(0.55), "Voice off")
-    } else if st.mic_muted {
-        (t.danger, "Mic muted")
-    } else if st.voice_status == "Processing" {
-        (t.accent, "Processing")
-    } else if st.voice_status == "Completed" {
-        (t.accent, "Done")
-    } else if st.voice_status == "Unknown" {
-        (t.danger, "Failed")
+    // Minimal clean footer; shows boost summary cleanly inside the footer bar (never floating above it).
+    let foot_left = if !st.home_boost_note.is_empty() && !st.home_boosting {
+        format!("Nexus  ·  {}", st.home_boost_note)
     } else {
-        (t.accent, "Listening")
+        "Nexus".to_string()
     };
-
-    let (pdot, plbl) = if let Some(dev) = &st.settings.companion.paired_device {
-        if st.settings.companion.auth_token.is_some() {
-            (t.accent, dev.clone())
-        } else {
-            (t.text_dim.with_alpha(0.55), "No phone".to_string())
-        }
-    } else {
-        (t.text_dim.with_alpha(0.55), "No phone".to_string())
-    };
-
-    let (mdot, mlbl) = if st.mirror_running {
-        (t.accent, "Mirror live")
-    } else {
-        (t.text_dim.with_alpha(0.55), "Mirror off")
-    };
-
-    let mut cx = 16.0;
-    let items: [(Rgba, &str); 3] = [(vdot, vlbl), (pdot, plbl.as_str()), (mdot, mlbl)];
-    for (idx, (dot, txt)) in items.iter().enumerate() {
-        let tw = d2d.measure_text_w(txt, 11.2, false);
-        if cx + tw + 24.0 > win_w - 150.0 {
-            break;
-        }
-        if idx > 0 {
-            d2d.draw_text("·", cx, y, 12.0, BOT_BAR_H, 11.5, t.text_dim.with_alpha(0.55), false, TextAlign::Center, true);
-            cx += 18.0;
-        }
-        d2d.fill_circle(cx + 3.0, cy, 2.7, *dot);
-        d2d.draw_text(txt, cx + 11.0, y, tw + 4.0, BOT_BAR_H, 11.2, t.text_muted, false, TextAlign::Left, true);
-        cx += 11.0 + tw + 8.0;
-    }
+    let foot_w = (win_w - 170.0).max(80.0);
+    d2d.draw_text(&foot_left, 16.0, y, foot_w, BOT_BAR_H, 11.2, t.text_dim, false, TextAlign::Left, true);
 
     let ver = concat!("v", env!("CARGO_PKG_VERSION"));
     let vw = d2d.measure_text_w(ver, 11.2, false);
@@ -358,6 +355,7 @@ fn draw_page_header(d2d: &mut D2d, st: &mut UiState, x: f32, y: f32, w: f32) {
     d2d.draw_text(title, x, y, tw + 6.0, 28.0, 17.0, t.text_bright, true, TextAlign::Left, true);
 
     let sub = match st.tab {
+        Tab::Home => "PC cleanup, quick shortcuts & edge toolbar".to_string(),
         Tab::Voice => {
             if !st.settings.module_enabled("voice") {
                 "Disabled".to_string()
@@ -379,11 +377,7 @@ fn draw_page_header(d2d: &mut D2d, st: &mut UiState, x: f32, y: f32, w: f32) {
         }
         Tab::Companion => {
             if st.settings.companion.auth_token.is_some() {
-                st.settings
-                    .companion
-                    .paired_device
-                    .clone()
-                    .unwrap_or_else(|| "Paired".to_string())
+                String::new()
             } else if st.comp_qr.is_some() {
                 "Waiting for scan".to_string()
             } else {
@@ -416,6 +410,26 @@ fn draw_page_header(d2d: &mut D2d, st: &mut UiState, x: f32, y: f32, w: f32) {
     }
 
     match st.tab {
+        Tab::Home => {
+            let tb_on = st.settings.circle_search.on_screen_trigger;
+            let sw_r = Rect::new(x + w + 10.0 - 32.0, y + 6.5, 32.0, 16.0);
+            draw_switch(d2d, &t, sw_r, tb_on);
+            st.push_hit(Rect::new(sw_r.x - 54.0, y + 2.0, 90.0, 25.0), HitAction::HomeToggleToolbar);
+            d2d.draw_text("Toolbar", sw_r.x - 54.0, y + 2.0, 48.0, 25.0, 11.5, t.text_muted, false, TextAlign::Right, true);
+            if tb_on {
+                let ah_on = st.settings.home.toolbar_auto_hide;
+                let ah_lbl = if ah_on { "Auto-hide: On" } else { "Auto-hide: Off" };
+                let bw = (d2d.measure_text_w(ah_lbl, 11.0, false) + 18.0).max(88.0);
+                draw_button(
+                    d2d,
+                    st,
+                    Rect::new(sw_r.x - 62.0 - bw, y + 2.0, bw, 25.0),
+                    ah_lbl,
+                    if ah_on { BtnStyle::Accent } else { BtnStyle::Neutral },
+                    HitAction::HomeToggleAutoHide,
+                );
+            }
+        }
         Tab::Commands => {
             let sr = Rect::new(x + w - 176.0, y + 2.0, 176.0, 25.0);
             draw_input(d2d, st, sr, &st.cmd_search.clone(), "Search commands…", st.focus == TextFocus::CmdSearch, HitAction::FocusInput(TextFocus::CmdSearch));
@@ -430,30 +444,14 @@ fn draw_page_header(d2d: &mut D2d, st: &mut UiState, x: f32, y: f32, w: f32) {
             draw_button(d2d, st, br, "Launch", BtnStyle::Accent, HitAction::LaunchCircleSearch);
         }
         Tab::Companion => {
-            if st.settings.companion.auth_token.is_some() {
-                let br = Rect::new(x + w - 74.0, y + 2.0, 74.0, 25.0);
-                draw_button(d2d, st, br, "Unpair", BtnStyle::Danger, HitAction::UnpairCompanion);
-            } else {
+            if st.settings.companion.auth_token.is_none() {
                 let lbl = if st.comp_qr.is_some() { "Hide QR" } else { "Generate QR" };
                 let bw = if st.comp_qr.is_some() { 76.0 } else { 96.0 };
                 let br = Rect::new(x + w - bw, y + 2.0, bw, 25.0);
                 draw_button(d2d, st, br, lbl, BtnStyle::Accent, HitAction::ToggleCompanionQr);
             }
         }
-        Tab::Scrcpy => {
-            let start_lbl = if st.mirror_running { "Stop" } else { "Start" };
-            let s_r = Rect::new(x + w - 62.0, y + 2.0, 62.0, 25.0);
-            let r_r = Rect::new(s_r.x - 76.0, y + 2.0, 68.0, 25.0);
-            draw_button(d2d, st, r_r, "Refresh", BtnStyle::Neutral, HitAction::MirrorRefresh);
-            draw_button(
-                d2d,
-                st,
-                s_r,
-                start_lbl,
-                if st.mirror_running { BtnStyle::Danger } else { BtnStyle::Accent },
-                HitAction::MirrorStartStop,
-            );
-        }
+        Tab::Scrcpy => {}
         _ => {}
     }
 }
@@ -668,14 +666,15 @@ fn draw_companion(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -
             .paired_device
             .clone()
             .unwrap_or_else(|| "Paired Phone".to_string());
-        d2d.draw_text(&dev_name, px + 50.0, panel.y + 22.0, panel.w - 180.0, 22.0, 13.5, t.text_bright, true, TextAlign::Left, true);
-        d2d.fill_circle(px + 54.0, panel.y + 52.0, 3.0, t.ok);
-        let sub_txt = if st.phone_wp_bmp.is_some() {
-            "Paired · Wallpaper synced"
-        } else {
-            "Paired · Waiting for wallpaper sync"
-        };
-        d2d.draw_text(sub_txt, px + 62.0, panel.y + 42.0, panel.w - 180.0, 20.0, 11.5, t.text_dim, false, TextAlign::Left, true);
+        d2d.draw_text(&dev_name, px + 50.0, panel.y, panel.w - 180.0, panel.h, 13.5, t.text_bright, true, TextAlign::Left, true);
+        draw_button(
+            d2d,
+            st,
+            Rect::new(panel.x + panel.w - 88.0, panel.y + 30.5, 72.0, 25.0),
+            "Unpair",
+            BtnStyle::Danger,
+            HitAction::UnpairCompanion,
+        );
         y += 98.0;
     }
 
@@ -745,6 +744,24 @@ fn draw_scrcpy(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f
     y += 10.0;
     y = draw_section_label(d2d, &t, x, y, "Connection");
 
+    // Integrated ADB status row with Refresh (removes duplicate header Start button)
+    let row_y = y;
+    let adb_msg = if st.mirror_checking {
+        "Scanning USB & Wi-Fi ADB devices…".to_string()
+    } else if st.mirror_devices.is_empty() {
+        "No ADB device connected".to_string()
+    } else {
+        format!("{} device(s) ready", st.mirror_devices.len())
+    };
+    y = draw_row_shell(d2d, st, x, y, w, 40.0, false);
+    d2d.draw_text("ADB Status", x, row_y, 120.0, 40.0, 12.5, t.text_bright, false, TextAlign::Left, true);
+    d2d.draw_text(&adb_msg, x + 98.0, row_y, w - 270.0, 40.0, 11.5, t.text_dim, false, TextAlign::Left, true);
+    let r_r = Rect::new(x + w - 70.0, row_y + 7.5, 70.0, 25.0);
+    draw_button(d2d, st, r_r, "Refresh", BtnStyle::Neutral, HitAction::MirrorRefresh);
+    if st.mirror_running {
+        draw_button(d2d, st, Rect::new(r_r.x - 68.0, row_y + 7.5, 62.0, 25.0), "Stop", BtnStyle::Danger, HitAction::MirrorStartStop);
+    }
+
     if let Some(d) = st.mirror_devices.first().cloned() {
         let row_y = y;
         let label = if d.model.is_empty() { d.serial.clone() } else { format!("{} ({})", d.model, d.state) };
@@ -758,43 +775,43 @@ fn draw_scrcpy(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f
     }
 
     let row_y = y;
-    y = draw_row_shell(d2d, st, x, y, w, 40.0, false);
-    d2d.draw_text("USB cable", x, row_y, 200.0, 40.0, 12.5, t.text_bright, false, TextAlign::Left, true);
-    draw_button(d2d, st, Rect::new(x + w - 64.0, row_y + 7.5, 64.0, 25.0), "Start", BtnStyle::Neutral, HitAction::MirrorStartUsb);
+    y = draw_row_shell(d2d, st, x, y, w, 36.0, false);
+    d2d.draw_text("USB cable", x, row_y, 200.0, 36.0, 12.5, t.text_bright, false, TextAlign::Left, true);
+    draw_button(d2d, st, Rect::new(x + w - 64.0, row_y + 5.5, 64.0, 25.0), "Start", BtnStyle::Neutral, HitAction::MirrorStartUsb);
 
     let row_y = y;
-    y = draw_row_shell(d2d, st, x, y, w, 40.0, false);
-    d2d.draw_text("Wireless QR pairing", x, row_y, 200.0, 40.0, 12.5, t.text_bright, false, TextAlign::Left, true);
-    draw_button(d2d, st, Rect::new(x + w - 78.0, row_y + 7.5, 78.0, 25.0), if st.mirror_qr.is_some() { "Hide QR" } else { "Show QR" }, BtnStyle::Neutral, HitAction::MirrorQrToggle);
+    y = draw_row_shell(d2d, st, x, y, w, 36.0, false);
+    d2d.draw_text("Wireless QR pairing", x, row_y, 200.0, 36.0, 12.5, t.text_bright, false, TextAlign::Left, true);
+    draw_button(d2d, st, Rect::new(x + w - 78.0, row_y + 5.5, 78.0, 25.0), if st.mirror_qr.is_some() { "Hide QR" } else { "Show QR" }, BtnStyle::Neutral, HitAction::MirrorQrToggle);
 
     let row_y = y;
-    y = draw_row_shell(d2d, st, x, y, w, 40.0, false);
-    d2d.draw_text("IP & port", x, row_y, 180.0, 40.0, 12.5, t.text_bright, false, TextAlign::Left, true);
-    let conn_r = Rect::new(x + w - 70.0, row_y + 7.5, 70.0, 25.0);
-    let port_r = Rect::new(conn_r.x - 58.0, row_y + 7.5, 52.0, 25.0);
-    let ip_r = Rect::new(port_r.x - 122.0, row_y + 7.5, 116.0, 25.0);
+    y = draw_row_shell(d2d, st, x, y, w, 36.0, false);
+    d2d.draw_text("IP & port", x, row_y, 180.0, 36.0, 12.5, t.text_bright, false, TextAlign::Left, true);
+    let conn_r = Rect::new(x + w - 70.0, row_y + 5.5, 70.0, 25.0);
+    let port_r = Rect::new(conn_r.x - 58.0, row_y + 5.5, 52.0, 25.0);
+    let ip_r = Rect::new(port_r.x - 122.0, row_y + 5.5, 116.0, 25.0);
     draw_input(d2d, st, ip_r, &st.mirror_ip.clone(), "192.168.1.10", st.focus == TextFocus::MirrorIp, HitAction::FocusInput(TextFocus::MirrorIp));
     draw_input(d2d, st, port_r, &st.mirror_port.clone(), "5555", st.focus == TextFocus::MirrorPort, HitAction::FocusInput(TextFocus::MirrorPort));
     draw_button(d2d, st, conn_r, "Connect", BtnStyle::Neutral, HitAction::MirrorConnectIp);
 
-    y += 10.0;
+    y += 8.0;
     y = draw_section_label(d2d, &t, x, y, "Stream");
     let p = st.mirror_prefs.clone();
 
     let row_y = y;
-    y = draw_row_shell(d2d, st, x, y, w, 40.0, false);
-    d2d.draw_text("Resolution", x, row_y, 200.0, 40.0, 12.5, t.text_bright, false, TextAlign::Left, true);
-    draw_segmented_u16(d2d, st, Rect::new(x + w - 188.0, row_y + 8.0, 188.0, 24.0), &[(1280, "720p"), (1920, "1080p"), (0, "Original")], p.max_size, HitAction::MirrorSetRes);
+    y = draw_row_shell(d2d, st, x, y, w, 36.0, false);
+    d2d.draw_text("Resolution", x, row_y, 200.0, 36.0, 12.5, t.text_bright, false, TextAlign::Left, true);
+    draw_segmented_u16(d2d, st, Rect::new(x + w - 188.0, row_y + 6.0, 188.0, 24.0), &[(1280, "720p"), (1920, "1080p"), (0, "Original")], p.max_size, HitAction::MirrorSetRes);
 
     let row_y = y;
-    y = draw_row_shell(d2d, st, x, y, w, 40.0, false);
-    d2d.draw_text("Bitrate", x, row_y, 200.0, 40.0, 12.5, t.text_bright, false, TextAlign::Left, true);
-    draw_segmented_u32(d2d, st, Rect::new(x + w - 144.0, row_y + 8.0, 144.0, 24.0), &[(4, "4M"), (8, "8M"), (16, "16M")], p.bitrate_mbps, HitAction::MirrorSetBitrate);
+    y = draw_row_shell(d2d, st, x, y, w, 36.0, false);
+    d2d.draw_text("Bitrate", x, row_y, 200.0, 36.0, 12.5, t.text_bright, false, TextAlign::Left, true);
+    draw_segmented_u32(d2d, st, Rect::new(x + w - 144.0, row_y + 6.0, 144.0, 24.0), &[(4, "4M"), (8, "8M"), (16, "16M")], p.bitrate_mbps, HitAction::MirrorSetBitrate);
 
     let row_y = y;
-    y = draw_row_shell(d2d, st, x, y, w, 40.0, false);
-    d2d.draw_text("Frame rate", x, row_y, 200.0, 40.0, 12.5, t.text_bright, false, TextAlign::Left, true);
-    draw_segmented_u16(d2d, st, Rect::new(x + w - 110.0, row_y + 8.0, 110.0, 24.0), &[(60, "60"), (120, "120")], p.max_fps, HitAction::MirrorSetFps);
+    y = draw_row_shell(d2d, st, x, y, w, 36.0, false);
+    d2d.draw_text("Frame rate", x, row_y, 200.0, 36.0, 12.5, t.text_bright, false, TextAlign::Left, true);
+    draw_segmented_u16(d2d, st, Rect::new(x + w - 110.0, row_y + 6.0, 110.0, 24.0), &[(60, "60"), (120, "120")], p.max_fps, HitAction::MirrorSetFps);
 
     y = draw_switch_row(d2d, st, x, y, w, "Turn phone screen off", None, p.turn_screen_off, false, HitAction::MirrorToggleScreenOff);
     y = draw_switch_row(d2d, st, x, y, w, "Phone audio", None, p.audio_enabled, false, HitAction::MirrorToggleAudio);
@@ -1001,6 +1018,460 @@ enum BtnStyle {
     Danger,
 }
 
+fn draw_home(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f32 {
+    use crate::modules::home_tools::{extract_domain, format_bytes_short, shortcut_label, MAX_QUICK_LINKS, MAX_SHORTCUTS};
+
+    let t = st.theme.clone();
+    let stats = st.sys_stats.clone();
+    let temp_str = format_bytes_short(stats.temp_bytes);
+
+    // 1. PC Boost & System Health Card
+    let card = Rect::new(x - 10.0, y, w + 20.0, 86.0);
+    d2d.fill_rounded(card.x, card.y, card.w, card.h, 2.0, t.surface_bg);
+    d2d.stroke_rounded(card.x, card.y, card.w, card.h, 2.0, t.card_border, 1.0);
+
+    let ring_cx = card.x + 48.0;
+    let ring_cy = card.y + card.h * 0.5;
+    let ring_r = 26.0;
+    d2d.stroke_circle(ring_cx, ring_cy, ring_r, t.ctrl_hover, 4.5);
+
+    let (disp_pct, spin_off, ring_sw, pulse_ring) = if st.home_boosting {
+        let el = st
+            .home_boost_start
+            .map(|t0| t0.elapsed().as_secs_f32())
+            .unwrap_or(0.0);
+        let prog = (el / 1.25).clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - prog).powi(3);
+        let target = if st.home_boost_to_ram > 0 { st.home_boost_to_ram } else { stats.ram_pct };
+        let from = st.home_boost_from_ram as f32;
+        let p = if prog < 0.42 {
+            from * (1.0 - (prog / 0.42) * 0.72)
+        } else {
+            let k = ((prog - 0.42) / 0.58).clamp(0.0, 1.0);
+            let ke = 1.0 - (1.0 - k).powi(3);
+            (from * 0.28) + (target as f32 - from * 0.28) * ke
+        };
+        let s = (prog * std::f32::consts::PI).sin();
+        (p.round().clamp(0.0, 100.0) as u32, ease * std::f32::consts::TAU * 2.0, 4.5 + s * 1.6, s)
+    } else {
+        (stats.ram_pct.min(100), 0.0, 4.5, 0.0)
+    };
+
+    if pulse_ring > 0.02 {
+        d2d.fill_circle(ring_cx, ring_cy, ring_r + 2.0, Rgba::rgb(56, 189, 248).with_alpha(pulse_ring * 0.16));
+    }
+    let pct = disp_pct.min(100);
+    if pct > 0 {
+        draw_gradient_ring(d2d, ring_cx, ring_cy, ring_r, pct, spin_off, ring_sw);
+    }
+    d2d.draw_text(
+        &format!("{pct}%"),
+        ring_cx - 26.0,
+        ring_cy - 12.0,
+        52.0,
+        24.0,
+        14.0,
+        t.text_bright,
+        true,
+        TextAlign::Center,
+        true,
+    );
+
+    let tx = ring_cx + 46.0;
+    d2d.draw_text("System Memory & Temp", tx, card.y + 19.0, w - 220.0, 22.0, 13.5, t.text_bright, true, TextAlign::Left, true);
+    let meta = if st.home_boosting {
+        "Trimming working sets & cleaning temporary files…".to_string()
+    } else {
+        format!(
+            "Memory: {}% ({:.1}/{:.1} GB)    CPU: {}%    Junk/Temp: {}",
+            stats.ram_pct, stats.ram_used_gb, stats.ram_total_gb, stats.cpu_pct, temp_str
+        )
+    };
+    d2d.draw_text(&meta, tx, card.y + 44.0, w - 220.0, 20.0, 11.5, t.text_dim, false, TextAlign::Left, true);
+
+    // Solid monochrome Boost button with lightning icon
+    let b_btn = Rect::new(card.x + card.w - 116.0, card.y + 27.0, 98.0, 32.0);
+    let bhov = st.is_hovered(b_btn);
+    let solid_bg = if st.home_boosting {
+        t.accent.with_alpha(0.55)
+    } else if bhov {
+        t.accent.with_alpha(0.88)
+    } else {
+        t.accent
+    };
+    let solid_fg = if t.is_light { Rgba::rgb(0xF5, 0xF5, 0xF7) } else { Rgba::rgb(0x11, 0x13, 0x16) };
+    d2d.fill_rounded(b_btn.x, b_btn.y, b_btn.w, b_btn.h, 2.0, solid_bg);
+    draw_small_icon(d2d, "bolt", b_btn.x + 20.0, b_btn.y + 16.0, solid_fg);
+    let blbl = if st.home_boosting { "Cleaning" } else { "Boost" };
+    d2d.draw_text(blbl, b_btn.x + 28.0, b_btn.y, b_btn.w - 34.0, b_btn.h, 12.0, solid_fg, true, TextAlign::Center, true);
+    if !st.home_boosting {
+        st.push_hit(b_btn, HitAction::HomeBoost);
+    }
+    y += 98.0;
+
+    // 2. Two-column row: Disk Cleanup & Storage Checkup
+    let gap = 10.0;
+    let cw = (w + 20.0 - gap) * 0.5;
+    let c1 = Rect::new(x - 10.0, y, cw, 74.0);
+    let c2 = Rect::new(c1.x + cw + gap, y, cw, 74.0);
+
+    // Disk Cleanup card
+    d2d.fill_rounded(c1.x, c1.y, c1.w, c1.h, 2.0, t.surface_bg);
+    d2d.stroke_rounded(c1.x, c1.y, c1.w, c1.h, 2.0, t.card_border, 1.0);
+    let ico1 = Rect::new(c1.x + 14.0, c1.y + 18.0, 26.0, 26.0);
+    d2d.fill_rounded(ico1.x, ico1.y, ico1.w, ico1.h, 2.0, t.ctrl_bg);
+    d2d.stroke_rounded(ico1.x, ico1.y, ico1.w, ico1.h, 2.0, t.divider, 1.0);
+    draw_small_icon(d2d, "trash", ico1.x + 13.0, ico1.y + 13.0, t.accent);
+    d2d.draw_text("Disk Cleanup", ico1.x + 36.0, c1.y + 14.0, c1.w - 140.0, 20.0, 12.5, t.text_bright, true, TextAlign::Left, true);
+    let junk_sub = if !st.home_disk_note.is_empty() {
+        st.home_disk_note.clone()
+    } else {
+        stats.junk.summary_line()
+    };
+    d2d.draw_text(&junk_sub, ico1.x + 36.0, c1.y + 34.0, c1.w - 140.0, 18.0, 10.6, t.text_dim, false, TextAlign::Left, true);
+    let clean_r = Rect::new(c1.x + c1.w - 88.0, c1.y + 20.0, 74.0, 25.0);
+    draw_icon_button(d2d, st, clean_r, "broom", "Clean", HitAction::HomeCleanDisk);
+
+    // Storage Checkup card
+    d2d.fill_rounded(c2.x, c2.y, c2.w, c2.h, 2.0, t.surface_bg);
+    d2d.stroke_rounded(c2.x, c2.y, c2.w, c2.h, 2.0, t.card_border, 1.0);
+    let ico2 = Rect::new(c2.x + 14.0, c2.y + 14.0, 26.0, 26.0);
+    d2d.fill_rounded(ico2.x, ico2.y, ico2.w, ico2.h, 2.0, t.ctrl_bg);
+    d2d.stroke_rounded(ico2.x, ico2.y, ico2.w, ico2.h, 2.0, t.divider, 1.0);
+    draw_small_icon(d2d, "drive", ico2.x + 13.0, ico2.y + 13.0, t.accent);
+    d2d.draw_text("Storage Checkup", ico2.x + 36.0, c2.y + 11.0, c2.w - 160.0, 20.0, 12.5, t.text_bright, true, TextAlign::Left, true);
+    let dsub = if !st.home_storage_note.is_empty() {
+        st.home_storage_note.clone()
+    } else {
+        format!("C: {:.1} / {:.1} GB ({}%)", stats.disk_used_gb, stats.disk_total_gb, stats.disk_pct)
+    };
+    d2d.draw_text(&dsub, ico2.x + 36.0, c2.y + 30.0, c2.w - 160.0, 18.0, 11.0, t.text_dim, false, TextAlign::Left, true);
+    let chk_r = Rect::new(c2.x + c2.w - 102.0, c2.y + 16.0, 88.0, 25.0);
+    draw_icon_button(d2d, st, chk_r, "check", "Checkup", HitAction::HomeStorageCheckup);
+    let bar_x = c2.x + 14.0;
+    let bar_y = c2.y + 56.0;
+    let bar_w = c2.w - 28.0;
+    d2d.fill_rect(bar_x, bar_y, bar_w, 4.0, t.ctrl_bg);
+    d2d.fill_rect(bar_x, bar_y, bar_w * (stats.disk_pct.min(100) as f32 / 100.0), 4.0, t.accent);
+    y += 90.0;
+
+    // 3. Shortcuts section (pre-built addable grid, max 5)
+    let sc_list = st.settings.home.shortcuts.clone();
+    d2d.draw_text(
+        &format!("Shortcuts   {} / {}", sc_list.len(), MAX_SHORTCUTS),
+        x,
+        y,
+        240.0,
+        24.0,
+        12.0,
+        t.text_dim,
+        true,
+        TextAlign::Left,
+        true,
+    );
+    let add_sc_r = Rect::new(x + w - 96.0, y, 106.0, 23.0);
+    if sc_list.len() < MAX_SHORTCUTS {
+        draw_button(d2d, st, add_sc_r, "+ Add shortcut", BtnStyle::Neutral, HitAction::HomeOpenAddShortcut);
+    } else {
+        d2d.fill_rounded(add_sc_r.x, add_sc_r.y, add_sc_r.w, add_sc_r.h, 2.0, t.surface_bg.with_alpha(0.6));
+        d2d.stroke_rounded(add_sc_r.x, add_sc_r.y, add_sc_r.w, add_sc_r.h, 2.0, t.divider, 1.0);
+        d2d.draw_text("+ Add shortcut", add_sc_r.x, add_sc_r.y, add_sc_r.w, add_sc_r.h, 11.2, t.text_dim.with_alpha(0.65), false, TextAlign::Center, true);
+    }
+    y += 32.0;
+
+    let cols = 5usize;
+    let tgap = 7.0;
+    let tw_tile = (w + 20.0 - tgap * (cols as f32 - 1.0)) / cols as f32;
+    let th_tile = 39.0;
+    for (idx, id) in sc_list.iter().enumerate() {
+        let col = idx % cols;
+        let row = idx / cols;
+        let tr = Rect::new(x - 10.0 + col as f32 * (tw_tile + tgap), y + row as f32 * (th_tile + tgap), tw_tile, th_tile);
+        let hov = st.is_hovered(tr);
+        d2d.fill_rounded(tr.x, tr.y, tr.w, tr.h, 2.0, if hov { t.row_hover } else { t.surface_bg });
+        d2d.stroke_rounded(tr.x, tr.y, tr.w, tr.h, 2.0, if hov { t.outer_border } else { t.card_border }, 1.0);
+        draw_small_icon(d2d, id, tr.x + 17.0, tr.y + tr.h * 0.5, t.accent);
+        d2d.draw_text(shortcut_label(id), tr.x + 31.0, tr.y, tr.w - 50.0, tr.h, 11.2, t.text_bright, false, TextAlign::Left, true);
+        let rm_r = Rect::new(tr.x + tr.w - 20.0, tr.y + 4.0, 16.0, 16.0);
+        // Circle to Search stays pinned as the core shortcut; other tiles can be removed.
+        if id != "cts" && (hov || st.is_hovered(rm_r)) {
+            d2d.draw_text("×", rm_r.x, rm_r.y, rm_r.w, rm_r.h, 12.0, if st.is_hovered(rm_r) { t.danger } else { t.text_dim }, false, TextAlign::Center, true);
+            st.push_hit(rm_r, HitAction::HomeRemoveShortcut(id.clone()));
+        }
+        let body_r = if id == "cts" { tr } else { Rect::new(tr.x, tr.y, tr.w - 20.0, tr.h) };
+        st.push_hit(body_r, HitAction::HomeLaunchShortcut(id.clone()));
+    }
+    let rows_used = if sc_list.is_empty() { 0 } else { (sc_list.len() + cols - 1) / cols };
+    y += rows_used as f32 * (th_tile + tgap) + 12.0;
+
+    // 4. Quick Links section (toggleable, default OFF, hard cap 3, clean row click + × icon)
+    let ql_on = st.settings.home.quick_links_enabled;
+    let links = st.settings.home.quick_links.clone();
+    d2d.draw_text(
+        &format!("Quick Links   {} / {}", links.len(), MAX_QUICK_LINKS),
+        x,
+        y,
+        240.0,
+        24.0,
+        12.0,
+        t.text_dim,
+        true,
+        TextAlign::Left,
+        true,
+    );
+    let add_lk_r = Rect::new(x + w - 76.0, y, 86.0, 23.0);
+    let sw_r = Rect::new(add_lk_r.x - 44.0, y + 3.0, 34.0, 17.0);
+    let br_lbl = format!("{} ▾", crate::modules::smart_search::browser_label(&st.settings.home.browser));
+    let br_w = (d2d.measure_text_w(&br_lbl, 11.0, false) + 18.0).max(74.0);
+    let br_r = Rect::new(sw_r.x - br_w - 10.0, y, br_w, 23.0);
+    draw_button(d2d, st, br_r, &br_lbl, BtnStyle::Neutral, HitAction::HomeCycleBrowser);
+    draw_switch(d2d, &t, sw_r, ql_on);
+    st.push_hit(sw_r, HitAction::HomeToggleQuickLinks);
+    if ql_on && links.len() < MAX_QUICK_LINKS {
+        draw_button(d2d, st, add_lk_r, "+ Add link", BtnStyle::Neutral, HitAction::HomeOpenAddLink);
+    } else {
+        d2d.fill_rounded(add_lk_r.x, add_lk_r.y, add_lk_r.w, add_lk_r.h, 2.0, t.surface_bg.with_alpha(0.6));
+        d2d.stroke_rounded(add_lk_r.x, add_lk_r.y, add_lk_r.w, add_lk_r.h, 2.0, t.divider, 1.0);
+        d2d.draw_text("+ Add link", add_lk_r.x, add_lk_r.y, add_lk_r.w, add_lk_r.h, 11.2, t.text_dim.with_alpha(0.65), false, TextAlign::Center, true);
+    }
+    y += 32.0;
+
+    if ql_on {
+        if links.is_empty() {
+            let er = Rect::new(x - 10.0, y, w + 20.0, 44.0);
+            d2d.fill_rounded(er.x, er.y, er.w, er.h, 2.0, t.surface_bg);
+            d2d.stroke_rounded(er.x, er.y, er.w, er.h, 2.0, t.card_border, 1.0);
+            d2d.draw_text("No links pinned — click + Add link (up to 3).", er.x, er.y, er.w, er.h, 11.5, t.text_dim, false, TextAlign::Center, true);
+            y += 50.0;
+        } else {
+            for (i, lk) in links.iter().enumerate() {
+                let dom = extract_domain(&lk.url);
+                let row_y = y;
+                let row_r = Rect::new(x - 10.0, y, w + 20.0, 42.0);
+                d2d.fill_rect(row_r.x, row_r.y, row_r.w, row_r.h, t.surface_bg);
+                if st.is_hovered(row_r) {
+                    d2d.fill_rect(row_r.x, row_r.y, row_r.w, row_r.h, t.row_hover);
+                }
+                d2d.draw_line(row_r.x, row_r.y + row_r.h - 0.5, row_r.x + row_r.w, row_r.y + row_r.h - 0.5, t.divider, 1.0);
+
+                // Load cached favicon immediately on first paint so real site icons never flash as letters.
+                let fr = Rect::new(row_r.x + 12.0, row_y + 10.0, 22.0, 22.0);
+                if !st.favicon_bmps.contains_key(&dom) {
+                    if let Some(bytes) = crate::modules::home_tools::load_cached_favicon(&dom) {
+                        let bmp = d2d.decode_bitmap(&bytes, 24, 24);
+                        st.favicon_bmps.insert(dom.clone(), bmp);
+                    }
+                }
+                if let Some(Some(bmp)) = st.favicon_bmps.get(&dom) {
+                    d2d.draw_bitmap(bmp, fr.x + 1.0, fr.y + 1.0, fr.w - 2.0, fr.h - 2.0);
+                } else {
+                    d2d.fill_rounded(fr.x, fr.y, fr.w, fr.h, 2.0, t.ctrl_bg);
+                    d2d.stroke_rounded(fr.x, fr.y, fr.w, fr.h, 2.0, t.divider, 1.0);
+                    let ch = dom.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
+                    d2d.draw_text(&ch, fr.x, fr.y, fr.w, fr.h, 10.5, t.text_bright, true, TextAlign::Center, true);
+                }
+                let lw = d2d.measure_text_w(&lk.label, 12.5, true);
+                d2d.draw_text(&lk.label, fr.x + 30.0, row_y, lw + 8.0, 42.0, 12.5, t.text_bright, true, TextAlign::Left, true);
+                d2d.draw_text(&dom, fr.x + 38.0 + lw, row_y, w - 130.0 - lw, 42.0, 11.2, t.text_dim, false, TextAlign::Left, true);
+
+                // Row click opens URL; single × icon removes (no Open/Remove text clutter!)
+                let xr = Rect::new(row_r.x + row_r.w - 32.0, row_y + 9.0, 24.0, 24.0);
+                let xhov = st.is_hovered(xr);
+                if xhov {
+                    d2d.fill_rounded(xr.x, xr.y, xr.w, xr.h, 2.0, t.ctrl_hover);
+                }
+                d2d.draw_text("×", xr.x, xr.y, xr.w, xr.h, 14.5, if xhov { t.danger } else { t.text_dim }, false, TextAlign::Center, true);
+                st.push_hit(xr, HitAction::HomeRemoveLink(i));
+                st.push_hit(Rect::new(row_r.x, row_r.y, row_r.w - 36.0, row_r.h), HitAction::HomeOpenLink(lk.url.clone()));
+                y += 42.0;
+            }
+        }
+    }
+    y
+}
+
+fn draw_add_shortcut_modal(d2d: &mut D2d, st: &mut UiState, win_w: f32, win_h: f32) {
+    use crate::modules::home_tools::BUILTIN_SHORTCUTS;
+    let t = st.theme.clone();
+    d2d.fill_rect(0.0, 0.0, win_w, win_h, Rgba::rgba(0, 0, 0, 165));
+    let avail: Vec<(&str, &str)> = BUILTIN_SHORTCUTS
+        .iter()
+        .copied()
+        .filter(|(id, _)| !st.settings.home.shortcuts.iter().any(|s| s == id))
+        .collect();
+    let rows = ((avail.len().max(1) + 1) / 2) as f32;
+    let mw = 390.0;
+    let mh = 96.0 + rows * 38.0;
+    let mx = (win_w - mw) * 0.5;
+    let my = (win_h - mh) * 0.5;
+    d2d.fill_rounded(mx, my, mw, mh, 2.0, t.accent_tint.with_alpha(0.96));
+    d2d.stroke_rounded(mx, my, mw, mh, 2.0, t.focus_line, 1.0);
+    d2d.draw_text("Add Shortcut", mx + 18.0, my + 14.0, mw - 36.0, 22.0, 13.5, t.text_bright, true, TextAlign::Left, true);
+
+    if avail.is_empty() {
+        d2d.draw_text("All built-in shortcuts are already added.", mx + 18.0, my + 48.0, mw - 36.0, 28.0, 11.8, t.text_dim, false, TextAlign::Center, true);
+    } else {
+        let bw = (mw - 44.0) * 0.5;
+        for (i, (id, lbl)) in avail.iter().enumerate() {
+            let col = i % 2;
+            let row = i / 2;
+            let r = Rect::new(mx + 18.0 + col as f32 * (bw + 8.0), my + 48.0 + row as f32 * 38.0, bw, 30.0);
+            draw_icon_button(d2d, st, r, id, lbl, HitAction::HomeAddShortcut((*id).to_string()));
+        }
+    }
+    draw_button(d2d, st, Rect::new(mx + mw - 86.0, my + mh - 36.0, 68.0, 24.0), "Close", BtnStyle::Neutral, HitAction::HomeCloseModal);
+}
+
+fn draw_add_link_modal(d2d: &mut D2d, st: &mut UiState, win_w: f32, win_h: f32) {
+    use crate::modules::home_tools::MAX_QUICK_LINKS;
+    let t = st.theme.clone();
+    d2d.fill_rect(0.0, 0.0, win_w, win_h, Rgba::rgba(0, 0, 0, 165));
+    let mw = 380.0;
+    let mh = 196.0;
+    let mx = (win_w - mw) * 0.5;
+    let my = (win_h - mh) * 0.5;
+    d2d.fill_rounded(mx, my, mw, mh, 2.0, t.accent_tint.with_alpha(0.96));
+    d2d.stroke_rounded(mx, my, mw, mh, 2.0, t.focus_line, 1.0);
+    d2d.draw_text(
+        &format!("Add Quick Link ({}/{MAX_QUICK_LINKS})", st.settings.home.quick_links.len()),
+        mx + 18.0,
+        my + 14.0,
+        mw - 36.0,
+        22.0,
+        13.5,
+        t.text_bright,
+        true,
+        TextAlign::Left,
+        true,
+    );
+    d2d.draw_text("Name", mx + 18.0, my + 44.0, mw - 36.0, 16.0, 11.0, t.text_dim, false, TextAlign::Left, true);
+    draw_input(d2d, st, Rect::new(mx + 18.0, my + 62.0, mw - 36.0, 26.0), &st.link_label_in.clone(), "Name", st.focus == TextFocus::LinkLabel, HitAction::FocusInput(TextFocus::LinkLabel));
+    d2d.draw_text("URL", mx + 18.0, my + 96.0, mw - 36.0, 16.0, 11.0, t.text_dim, false, TextAlign::Left, true);
+    draw_input(d2d, st, Rect::new(mx + 18.0, my + 114.0, mw - 36.0, 26.0), &st.link_url_in.clone(), "URL (Ctrl+V or right-click to paste)", st.focus == TextFocus::LinkUrl, HitAction::FocusInput(TextFocus::LinkUrl));
+    draw_button(d2d, st, Rect::new(mx + mw - 166.0, my + mh - 38.0, 68.0, 25.0), "Cancel", BtnStyle::Neutral, HitAction::HomeCloseModal);
+    draw_button(d2d, st, Rect::new(mx + mw - 90.0, my + mh - 38.0, 72.0, 25.0), "Add", BtnStyle::Accent, HitAction::HomeSaveLink);
+}
+
+fn draw_gradient_ring(d2d: &D2d, cx: f32, cy: f32, r: f32, pct: u32, spin_off: f32, sw: f32) {
+    let segs = ((pct.min(100) as f32 / 100.0) * 32.0).ceil().max(1.0) as usize;
+    let total_sweep = (pct.min(100) as f32 / 100.0) * std::f32::consts::TAU;
+    let step = total_sweep / segs as f32;
+    let base_a = -std::f32::consts::FRAC_PI_2 + spin_off;
+    for i in 0..segs {
+        let f = i as f32 / (segs.max(1) as f32);
+        // Subtle cool slate-cyan -> sky-blue gradient (only on Boost orb ring).
+        let rr = (14.0 + (125.0 - 14.0) * f).round() as u8;
+        let gg = (165.0 + (211.0 - 165.0) * f).round() as u8;
+        let bb = (233.0 + (252.0 - 233.0) * f).round() as u8;
+        let a0 = base_a + i as f32 * step;
+        let a1 = a0 + step + 0.025;
+        let sx = cx + a0.cos() * r;
+        let sy = cy + a0.sin() * r;
+        let ex = cx + a1.cos() * r;
+        let ey = cy + a1.sin() * r;
+        d2d.stroke_arc((sx, sy), (ex, ey), r, r, false, true, Rgba::rgb(rr, gg, bb), sw);
+    }
+}
+
+fn draw_icon_button(d2d: &mut D2d, st: &mut UiState, r: Rect, icon: &str, label: &str, action: HitAction) {
+    let t = &st.theme;
+    let hov = st.is_hovered(r);
+    d2d.fill_rounded(r.x, r.y, r.w, r.h, 2.0, if hov { t.ctrl_active } else { t.ctrl_bg });
+    draw_small_icon(d2d, icon, r.x + 14.0, r.y + r.h * 0.5, t.accent);
+    d2d.draw_text(label, r.x + 24.0, r.y, r.w - 30.0, r.h, 11.2, t.text_bright, false, TextAlign::Center, true);
+    st.push_hit(r, action);
+}
+
+fn draw_small_icon(d2d: &mut D2d, kind: &str, cx: f32, cy: f32, col: Rgba) {
+    let sw = 1.35;
+    match kind {
+        "bolt" => {
+            d2d.stroke_polyline(
+                &[(cx + 1.4, cy - 5.6), (cx - 3.6, cy + 0.6), (cx + 0.2, cy + 0.6), (cx - 1.4, cy + 5.6), (cx + 3.6, cy - 0.6), (cx - 0.2, cy - 0.6), (cx + 1.4, cy - 5.6)],
+                col,
+                sw,
+            );
+        }
+        "trash" => {
+            d2d.draw_line(cx - 4.8, cy - 3.2, cx + 4.8, cy - 3.2, col, sw);
+            d2d.stroke_polyline(&[(cx - 2.0, cy - 3.2), (cx - 2.0, cy - 5.0), (cx + 2.0, cy - 5.0), (cx + 2.0, cy - 3.2)], col, sw);
+            d2d.stroke_polyline(&[(cx - 3.6, cy - 3.2), (cx - 2.9, cy + 5.0), (cx + 2.9, cy + 5.0), (cx + 3.6, cy - 3.2)], col, sw);
+        }
+        "broom" => {
+            // Crisp diagonal brush/sweep icon distinct from trash bin
+            d2d.draw_line(cx - 4.6, cy + 4.4, cx + 3.6, cy - 3.8, col, sw);
+            d2d.stroke_polyline(&[(cx + 0.6, cy - 5.2), (cx + 5.0, cy - 0.8), (cx + 2.2, cy + 2.0), (cx - 2.2, cy - 2.4), (cx + 0.6, cy - 5.2)], col, sw);
+            d2d.draw_line(cx - 5.0, cy + 1.4, cx - 1.6, cy + 4.8, col, sw);
+        }
+        "drive" => {
+            d2d.stroke_rounded(cx - 5.8, cy - 3.6, 11.6, 7.2, 1.3, col, sw);
+            d2d.draw_line(cx - 3.4, cy, cx + 1.6, cy, col, sw);
+            d2d.fill_circle(cx + 3.4, cy, 0.9, col);
+        }
+        "check" => {
+            d2d.stroke_polyline(&[(cx - 4.4, cy + 0.4), (cx - 1.2, cy + 3.6), (cx + 4.8, cy - 3.2)], col, 1.55);
+        }
+        "cts" => {
+            let o = 5.2;
+            let l = 2.3;
+            d2d.stroke_polyline(&[(cx - o, cy - o + l), (cx - o, cy - o), (cx - o + l, cy - o)], col, sw);
+            d2d.stroke_polyline(&[(cx + o - l, cy - o), (cx + o, cy - o), (cx + o, cy - o + l)], col, sw);
+            d2d.stroke_polyline(&[(cx - o, cy + o - l), (cx - o, cy + o), (cx - o + l, cy + o)], col, sw);
+            d2d.stroke_polyline(&[(cx + o - l, cy + o), (cx + o, cy + o), (cx + o, cy + o - l)], col, sw);
+            d2d.stroke_circle(cx - 0.6, cy - 0.6, 2.2, col, sw);
+            d2d.draw_line(cx + 1.0, cy + 1.0, cx + 2.6, cy + 2.6, col, sw);
+        }
+        "bing" => {
+            d2d.draw_text("文A", cx - 10.0, cy - 8.0, 20.0, 16.0, 9.6, col, true, TextAlign::Center, true);
+        }
+        "calc" => {
+            d2d.stroke_rounded(cx - 4.4, cy - 5.6, 8.8, 11.2, 1.2, col, sw);
+            d2d.draw_line(cx - 2.4, cy - 2.8, cx + 2.4, cy - 2.8, col, sw);
+            d2d.fill_circle(cx - 1.9, cy + 0.5, 0.8, col);
+            d2d.fill_circle(cx + 1.9, cy + 0.5, 0.8, col);
+            d2d.fill_circle(cx - 1.9, cy + 3.2, 0.8, col);
+            d2d.fill_circle(cx + 1.9, cy + 3.2, 0.8, col);
+        }
+        "shots" => {
+            d2d.stroke_rounded(cx - 5.6, cy - 4.0, 11.2, 8.0, 1.2, col, sw);
+            d2d.stroke_circle(cx, cy, 2.1, col, sw);
+        }
+        "snip" => {
+            d2d.stroke_circle(cx - 3.2, cy - 2.8, 1.7, col, sw);
+            d2d.stroke_circle(cx - 3.2, cy + 2.8, 1.7, col, sw);
+            d2d.draw_line(cx - 1.6, cy - 1.8, cx + 5.2, cy + 3.4, col, sw);
+            d2d.draw_line(cx - 1.6, cy + 1.8, cx + 5.2, cy - 3.4, col, sw);
+        }
+        "notepad" => {
+            d2d.stroke_rounded(cx - 4.4, cy - 5.6, 8.8, 11.2, 1.1, col, sw);
+            d2d.draw_line(cx - 2.4, cy - 2.4, cx + 2.4, cy - 2.4, col, sw);
+            d2d.draw_line(cx - 2.4, cy + 0.4, cx + 2.4, cy + 0.4, col, sw);
+            d2d.draw_line(cx - 2.4, cy + 3.2, cx + 1.0, cy + 3.2, col, sw);
+        }
+        "recorder" => {
+            d2d.stroke_rounded(cx - 2.0, cy - 5.2, 4.0, 6.8, 2.0, col, sw);
+            d2d.stroke_arc((cx - 4.2, cy - 0.6), (cx + 4.2, cy - 0.6), 4.2, 4.2, false, false, col, sw);
+            d2d.draw_line(cx, cy + 3.6, cx, cy + 5.6, col, sw);
+        }
+        "calendar" => {
+            d2d.stroke_rounded(cx - 5.0, cy - 4.4, 10.0, 9.4, 1.2, col, sw);
+            d2d.draw_line(cx - 5.0, cy - 1.6, cx + 5.0, cy - 1.6, col, sw);
+            d2d.draw_line(cx - 2.4, cy - 5.8, cx - 2.4, cy - 3.6, col, sw);
+            d2d.draw_line(cx + 2.4, cy - 5.8, cx + 2.4, cy - 3.6, col, sw);
+            d2d.fill_circle(cx - 2.0, cy + 1.5, 0.9, col);
+            d2d.fill_circle(cx + 1.8, cy + 1.5, 0.9, col);
+        }
+        _ => {
+            // Task Manager pulse wave
+            d2d.stroke_polyline(
+                &[(cx - 5.6, cy), (cx - 2.8, cy), (cx - 1.1, cy - 4.6), (cx + 1.2, cy + 4.4), (cx + 2.8, cy), (cx + 5.6, cy)],
+                col,
+                sw,
+            );
+        }
+    }
+}
+
 fn draw_button(d2d: &mut D2d, st: &mut UiState, r: Rect, label: &str, style: BtnStyle, action: HitAction) {
     let t = &st.theme;
     let hov = st.is_hovered(r);
@@ -1022,7 +1493,15 @@ fn draw_input(d2d: &mut D2d, st: &mut UiState, r: Rect, value: &str, placeholder
     }
     let show = if value.is_empty() { placeholder } else { value };
     let col = if value.is_empty() { t.text_dim } else { t.text_bright };
-    d2d.draw_text(show, r.x + 8.0, r.y, r.w - 22.0, r.h, 12.0, col, false, TextAlign::Left, true);
+    d2d.draw_text(show, r.x + 8.0, r.y, r.w - 16.0, r.h, 12.0, col, false, TextAlign::Left, true);
+    if focused {
+        let tw = if value.is_empty() { 0.0 } else { d2d.measure_text_w(value, 12.0, false) };
+        let cx = (r.x + 8.0 + tw + 1.5).min(r.x + r.w - 6.0);
+        d2d.draw_line(cx, r.y + 5.5, cx, r.y + r.h - 5.5, t.accent, 1.2);
+    }
+    if let HitAction::FocusInput(kind) = action.clone() {
+        st.input_rects.push((r, kind));
+    }
     st.push_hit(r, action);
 }
 
@@ -1041,6 +1520,13 @@ fn draw_row_shell(d2d: &mut D2d, st: &UiState, x: f32, y: f32, w: f32, h: f32, h
     }
     d2d.draw_line(r.x, r.y + r.h - 0.5, r.x + r.w, r.y + r.h - 0.5, st.theme.divider, 1.0);
     y + h
+}
+
+fn draw_switch(d2d: &D2d, t: &crate::ui::theme::Theme, r: Rect, on: bool) {
+    // Match Nexus's signature crisp 2px rectangular toggle switch
+    d2d.fill_rounded(r.x, r.y, r.w, r.h, 2.0, if on { t.sw_on_track() } else { t.ctrl_hover });
+    let kx = if on { r.x + r.w - 13.0 } else { r.x + 3.0 };
+    d2d.fill_rounded(kx, r.y + 3.0, 10.0, (r.h - 6.0).max(6.0), 1.0, if on { t.accent } else { t.text_dim });
 }
 
 #[allow(clippy::too_many_arguments)]

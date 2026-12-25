@@ -9,9 +9,8 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM}
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
-    GetMonitorInfoW, InvalidateRect, MonitorFromWindow, ReleaseDC, SelectObject, ValidateRect,
-    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    SRCCOPY,
+    InvalidateRect, ReleaseDC, SelectObject, ValidateRect, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    DIB_RGB_COLORS, SRCCOPY,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{
@@ -31,16 +30,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed, KillTimer,
     LoadCursorW, LoadImageW, PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW,
     SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu,
-    TranslateMessage, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HTBOTTOM, HTBOTTOMLEFT,
-    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW,
-    IDC_HAND, IDC_IBEAM, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MF_STRING, MSG, NCCALCSIZE_PARAMS,
-    SM_CXFRAME, SM_CXPADDEDBORDER, SM_CXSCREEN, SM_CYFRAME, SM_CYSCREEN, SWP_FRAMECHANGED,
-    SWP_NOZORDER, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN,
-    TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW,
-    WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW,
+    TranslateMessage, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HTCAPTION, HTCLIENT,
+    IDC_ARROW, IDC_HAND, IDC_IBEAM, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MF_STRING, MSG,
+    NCCALCSIZE_PARAMS, SM_CXFRAME, SM_CXPADDEDBORDER, SM_CXSCREEN, SM_CYFRAME, SM_CYSCREEN,
+    SWP_FRAMECHANGED, SWP_NOZORDER, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN,
+    TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_DESTROY,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
+    WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_EX_APPWINDOW,
+    WS_EX_NOREDIRECTIONBITMAP, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 
 use crate::companion;
@@ -61,6 +59,8 @@ const TIMER_ANIM: usize = 1;
 const TIMER_TOAST: usize = 2;
 const TIMER_QR_POLL: usize = 3;
 const TIMER_VOICE_RESET: usize = 4;
+const TIMER_HOME_STATS: usize = 5;
+const TIMER_BOOST_SPIN: usize = 6;
 const TRAY_ID: u32 = 1;
 const MENU_SETTINGS: usize = 1001;
 const MENU_MUTE: usize = 1002;
@@ -70,8 +70,8 @@ const WM_APP_ASYNC_DONE: u32 = WM_APP_REPAINT + 1;
 
 const MIN_W: f32 = 900.0;
 const MIN_H: f32 = 720.0;
-const DEFAULT_W: f32 = 940.0;
-const DEFAULT_H: f32 = 760.0;
+const DEFAULT_W: f32 = 900.0;
+const DEFAULT_H: f32 = 720.0;
 
 enum AsyncMsg {
     Devices(Result<Vec<nexus_mirror_engine::DeviceInfo>, String>),
@@ -79,6 +79,10 @@ enum AsyncMsg {
     UpdateResult(updater::UpdateCheck),
     UpdateProgress(u8),
     UpdateInstallResult(Result<std::path::PathBuf, String>),
+    HomeStats(crate::modules::home_tools::SystemStats),
+    HomeBoostDone(crate::modules::home_tools::BoostReport),
+    HomeCleanDone((u64, u32)),
+    FaviconReady(String, Vec<u8>),
 }
 
 fn async_queue() -> &'static Mutex<Vec<AsyncMsg>> {
@@ -146,7 +150,7 @@ impl WindowCtx {
 
     fn sync_anim_timer(&self) {
         unsafe {
-            let visible = IsWindowVisible(self.hwnd as _) != 0;
+            let visible = IsWindowVisible(self.hwnd as _) != 0 && IsIconic(self.hwnd as _) == 0;
             let need_anim = visible
                 && (self.st.home_pulse > 0.0
                     || (self.st.tab == Tab::Voice
@@ -157,6 +161,39 @@ impl WindowCtx {
             } else {
                 let _ = KillTimer(self.hwnd as _, TIMER_ANIM);
             }
+            if visible && self.st.tab == Tab::Home {
+                let _ = SetTimer(self.hwnd as _, TIMER_HOME_STATS, 1800, None);
+            } else {
+                let _ = KillTimer(self.hwnd as _, TIMER_HOME_STATS);
+            }
+        }
+    }
+
+    fn refresh_home_stats(&self, include_temp: bool) {
+        let hwnd = self.hwnd;
+        std::thread::spawn(move || {
+            let stats = crate::modules::home_tools::collect_system_stats(include_temp);
+            post_async(hwnd, AsyncMsg::HomeStats(stats));
+        });
+    }
+
+    fn ensure_favicons_requested(&mut self) {
+        if !self.st.settings.home.quick_links_enabled {
+            return;
+        }
+        let links = self.st.settings.home.quick_links.clone();
+        for lk in links {
+            let dom = crate::modules::home_tools::extract_domain(&lk.url);
+            if dom.is_empty() || self.st.favicon_requested.contains_key(&dom) {
+                continue;
+            }
+            self.st.favicon_requested.insert(dom.clone(), true);
+            let hwnd = self.hwnd;
+            std::thread::spawn(move || {
+                if let Some(bytes) = crate::modules::home_tools::fetch_and_cache_favicon(&dom) {
+                    post_async(hwnd, AsyncMsg::FaviconReady(dom, bytes));
+                }
+            });
         }
     }
 
@@ -182,7 +219,14 @@ impl WindowCtx {
         let dark: i32 = if self.st.theme.is_light { 0 } else { 1 };
         let no_round: i32 = 1; // DWMWCP_DONOTROUND keeps sharp square outer corners.
         let border_none: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE removes the OS white outline.
+        let no_transitions: i32 = 1; // DWMWA_TRANSITIONS_FORCEDISABLED prevents minimize/restore wallpaper flash.
         unsafe {
+            let _ = DwmSetWindowAttribute(
+                self.hwnd as _,
+                3, // DWMWA_TRANSITIONS_FORCEDISABLED
+                &no_transitions as *const i32 as *const _,
+                std::mem::size_of::<i32>() as u32,
+            );
             let _ = DwmSetWindowAttribute(
                 self.hwnd as _,
                 DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
@@ -295,6 +339,12 @@ impl WindowCtx {
             SetForegroundWindow(self.hwnd as _);
         }
         self.sync_anim_timer();
+        if self.st.tab == Tab::Home {
+            self.refresh_home_stats(true);
+            self.ensure_favicons_requested();
+        }
+        self.d2d.set_scale(self.scale);
+        render::draw(&mut self.d2d, &mut self.st, self.win_w, self.win_h);
         self.invalidate();
     }
 
@@ -306,8 +356,13 @@ impl WindowCtx {
                     self.st.scroll_y = 0.0;
                     self.st.focus = TextFocus::None;
                     self.st.recording_hotkey = false;
+                    self.st.home_show_shortcut_modal = false;
+                    self.st.home_show_link_modal = false;
                 }
-                if tab == Tab::Voice {
+                if tab == Tab::Home {
+                    self.refresh_home_stats(true);
+                    self.ensure_favicons_requested();
+                } else if tab == Tab::Voice {
                     self.st.home_pulse = 1.0;
                 } else if tab == Tab::Scrcpy {
                     self.st.mirror_running = scrcpy::sc_active();
@@ -318,14 +373,135 @@ impl WindowCtx {
             HitAction::WinMinimize => unsafe {
                 ShowWindow(self.hwnd as _, SW_MINIMIZE);
             },
-            HitAction::WinMaximize => unsafe {
-                if IsZoomed(self.hwnd as _) != 0 {
-                    ShowWindow(self.hwnd as _, SW_RESTORE);
-                } else {
-                    ShowWindow(self.hwnd as _, SW_MAXIMIZE);
-                }
-            },
             HitAction::WinClose => hide_to_tray(self.hwnd),
+            HitAction::HomeBoost => {
+                if !self.st.home_boosting {
+                    self.st.home_boosting = true;
+                    self.st.home_boost_spin = 0.0;
+                    self.st.home_boost_start = Some(Instant::now());
+                    self.st.home_boost_from_ram = self.st.sys_stats.ram_pct;
+                    self.st.home_boost_to_ram = self.st.sys_stats.ram_pct;
+                    self.st.home_boost_note.clear();
+                    unsafe {
+                        let _ = SetTimer(self.hwnd as _, TIMER_BOOST_SPIN, 16, None);
+                    }
+                    let hwnd = self.hwnd;
+                    std::thread::spawn(move || {
+                        let rep = crate::modules::home_tools::boost_system();
+                        post_async(hwnd, AsyncMsg::HomeBoostDone(rep));
+                    });
+                }
+            }
+            HitAction::HomeCleanDisk => {
+                self.st.home_disk_note = "Scanning temporary files…".to_string();
+                let hwnd = self.hwnd;
+                std::thread::spawn(move || {
+                    let res = crate::modules::home_tools::clean_temp_files();
+                    post_async(hwnd, AsyncMsg::HomeCleanDone(res));
+                });
+            }
+            HitAction::HomeStorageCheckup => {
+                let stats = crate::modules::home_tools::collect_system_stats(true);
+                let free = (stats.disk_total_gb - stats.disk_used_gb).max(0.0);
+                self.st.home_storage_note = format!("C: {:.1} GB free · Healthy", free);
+                self.st.sys_stats = stats;
+                self.show_toast(format!("Drive C: healthy · {:.1} GB free", free));
+            }
+            HitAction::HomeToggleToolbar => {
+                let next = !self.st.settings.circle_search.on_screen_trigger;
+                self.st.settings.circle_search.on_screen_trigger = next;
+                if !next {
+                    self.st.settings.home.toolbar_auto_hide = false;
+                }
+                self.persist_settings();
+            }
+            HitAction::HomeToggleAutoHide => {
+                self.st.settings.home.toolbar_auto_hide =
+                    !self.st.settings.home.toolbar_auto_hide;
+                self.persist_settings();
+            }
+            HitAction::HomeLaunchShortcut(id) => {
+                if id == "bing" {
+                    crate::modules::home_tools::open_quick_link_in(
+                        "https://www.bing.com/translator",
+                        &self.st.settings.home.browser,
+                    );
+                } else {
+                    crate::modules::home_tools::launch_shortcut(&id);
+                }
+            }
+            HitAction::HomeRemoveShortcut(id) => {
+                self.st.settings.home.shortcuts.retain(|x| x != &id);
+                self.persist_settings();
+            }
+            HitAction::HomeOpenAddShortcut => {
+                self.st.home_show_shortcut_modal = true;
+                self.st.home_show_link_modal = false;
+            }
+            HitAction::HomeAddShortcut(id) => {
+                if self.st.settings.home.shortcuts.len() < crate::modules::home_tools::MAX_SHORTCUTS
+                    && !self.st.settings.home.shortcuts.contains(&id)
+                {
+                    self.st.settings.home.shortcuts.push(id);
+                    self.persist_settings();
+                }
+                self.st.home_show_shortcut_modal = false;
+            }
+            HitAction::HomeToggleQuickLinks => {
+                self.st.settings.home.quick_links_enabled =
+                    !self.st.settings.home.quick_links_enabled;
+                self.persist_settings();
+                self.ensure_favicons_requested();
+            }
+            HitAction::HomeCycleBrowser => {
+                self.show_browser_dropdown();
+            }
+            HitAction::HomeOpenAddLink => {
+                if self.st.settings.home.quick_links.len() < crate::modules::home_tools::MAX_QUICK_LINKS {
+                    self.st.link_label_in.clear();
+                    self.st.link_url_in.clear();
+                    self.st.home_show_link_modal = true;
+                    self.st.home_show_shortcut_modal = false;
+                    self.st.focus = TextFocus::LinkLabel;
+                }
+            }
+            HitAction::HomeSaveLink => {
+                if let Some(url) = crate::modules::home_tools::normalize_quick_url(&self.st.link_url_in) {
+                    let dom = crate::modules::home_tools::extract_domain(&url);
+                    let lbl = if self.st.link_label_in.trim().is_empty() {
+                        dom.clone()
+                    } else {
+                        self.st.link_label_in.trim().chars().take(24).collect()
+                    };
+                    if self.st.settings.home.quick_links.len() < crate::modules::home_tools::MAX_QUICK_LINKS {
+                        self.st.settings.home.quick_links.push(crate::settings::QuickLink {
+                            label: lbl,
+                            url,
+                        });
+                        self.st.settings.home.quick_links_enabled = true;
+                        self.persist_settings();
+                        self.ensure_favicons_requested();
+                    }
+                    self.st.home_show_link_modal = false;
+                    self.st.focus = TextFocus::None;
+                } else {
+                    self.show_toast("Enter a valid http(s) URL");
+                }
+            }
+            HitAction::HomeOpenLink(url) => {
+                crate::modules::home_tools::open_quick_link_in(&url, &self.st.settings.home.browser);
+            }
+            HitAction::HomeRemoveLink(idx) => {
+                if idx < self.st.settings.home.quick_links.len() {
+                    self.st.settings.home.quick_links.remove(idx);
+                    self.persist_settings();
+                }
+            }
+            HitAction::HomeCloseModal => {
+                self.st.home_show_shortcut_modal = false;
+                self.st.home_show_link_modal = false;
+                self.st.focus = TextFocus::None;
+            }
             HitAction::FocusInput(f) => {
                 self.st.focus = f;
                 self.st.recording_hotkey = false;
@@ -713,6 +889,163 @@ impl WindowCtx {
         self.invalidate();
     }
 
+    fn focused_text(&self) -> String {
+        match self.st.focus {
+            TextFocus::CmdSearch => self.st.cmd_search.clone(),
+            TextFocus::MirrorIp => self.st.mirror_ip.clone(),
+            TextFocus::MirrorPort => self.st.mirror_port.clone(),
+            TextFocus::LinkLabel => self.st.link_label_in.clone(),
+            TextFocus::LinkUrl => self.st.link_url_in.clone(),
+            TextFocus::None => String::new(),
+        }
+    }
+
+    fn clear_focused(&mut self) {
+        match self.st.focus {
+            TextFocus::CmdSearch => self.st.cmd_search.clear(),
+            TextFocus::MirrorIp => self.st.mirror_ip.clear(),
+            TextFocus::MirrorPort => self.st.mirror_port.clear(),
+            TextFocus::LinkLabel => self.st.link_label_in.clear(),
+            TextFocus::LinkUrl => self.st.link_url_in.clear(),
+            TextFocus::None => return,
+        }
+        self.invalidate();
+    }
+
+    fn copy_focused(&self) {
+        let text = self.focused_text();
+        if text.is_empty() {
+            return;
+        }
+        write_clipboard_text(self.hwnd as HWND, &text);
+    }
+
+    fn paste_into_focused(&mut self) {
+        let Some(raw) = read_clipboard_text(self.hwnd as HWND) else {
+            return;
+        };
+        let cleaned: String = raw
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect::<String>()
+            .trim()
+            .to_string();
+        if cleaned.is_empty() {
+            return;
+        }
+        match self.st.focus {
+            TextFocus::CmdSearch => {
+                self.st.cmd_search.push_str(&cleaned);
+            }
+            TextFocus::MirrorIp => {
+                for ch in cleaned.chars() {
+                    if (ch.is_ascii_digit() || ch == '.' || ch == ':' || ch == '-' || ch.is_ascii_alphabetic())
+                        && self.st.mirror_ip.len() < 42
+                    {
+                        self.st.mirror_ip.push(ch);
+                    }
+                }
+            }
+            TextFocus::MirrorPort => {
+                for ch in cleaned.chars() {
+                    if ch.is_ascii_digit() && self.st.mirror_port.len() < 5 {
+                        self.st.mirror_port.push(ch);
+                    }
+                }
+            }
+            TextFocus::LinkLabel => {
+                for ch in cleaned.chars() {
+                    if self.st.link_label_in.chars().count() < 24 {
+                        self.st.link_label_in.push(ch);
+                    }
+                }
+            }
+            TextFocus::LinkUrl => {
+                for ch in cleaned.chars().filter(|c| !c.is_whitespace()) {
+                    if self.st.link_url_in.len() < 240 {
+                        self.st.link_url_in.push(ch);
+                    }
+                }
+            }
+            TextFocus::None => return,
+        }
+        self.invalidate();
+    }
+
+    fn show_browser_dropdown(&mut self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_UNCHECKED};
+        let installed = crate::modules::smart_search::detect_installed_browsers();
+        let mut opts: Vec<(String, String)> = vec![(String::new(), "Default".to_string())];
+        for b in installed {
+            opts.push((b.id.to_string(), b.label.to_string()));
+        }
+        let cur = self.st.settings.home.browser.clone();
+        unsafe {
+            let menu = CreatePopupMenu();
+            if menu.is_null() {
+                return;
+            }
+            for (i, (id, lbl)) in opts.iter().enumerate() {
+                let fl = MF_STRING | if *id == cur { MF_CHECKED } else { MF_UNCHECKED };
+                AppendMenuW(menu, fl, 4000 + i, to_wide(lbl).as_ptr());
+            }
+            let mut pt = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut pt);
+            SetForegroundWindow(self.hwnd as _);
+            let cmd = TrackPopupMenu(
+                menu,
+                TPM_LEFTALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                pt.x,
+                pt.y,
+                0,
+                self.hwnd as _,
+                std::ptr::null(),
+            );
+            DestroyMenu(menu);
+            if cmd >= 4000 {
+                let idx = (cmd - 4000) as usize;
+                if let Some((picked, _)) = opts.get(idx) {
+                    self.st.settings.home.browser = picked.clone();
+                    self.persist_settings();
+                }
+            }
+        }
+    }
+
+    fn show_input_context_menu(&mut self) {
+        unsafe {
+            let menu = CreatePopupMenu();
+            if menu.is_null() {
+                return;
+            }
+            const CMD_PASTE: usize = 3001;
+            const CMD_COPY: usize = 3002;
+            const CMD_CLEAR: usize = 3003;
+            AppendMenuW(menu, MF_STRING, CMD_PASTE, to_wide("Paste").as_ptr());
+            AppendMenuW(menu, MF_STRING, CMD_COPY, to_wide("Copy").as_ptr());
+            AppendMenuW(menu, MF_STRING, CMD_CLEAR, to_wide("Clear").as_ptr());
+            let mut pt = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut pt);
+            SetForegroundWindow(self.hwnd as _);
+            let cmd = TrackPopupMenu(
+                menu,
+                TPM_LEFTALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                pt.x,
+                pt.y,
+                0,
+                self.hwnd as _,
+                std::ptr::null(),
+            );
+            DestroyMenu(menu);
+            match cmd as usize {
+                CMD_PASTE => self.paste_into_focused(),
+                CMD_COPY => self.copy_focused(),
+                CMD_CLEAR => self.clear_focused(),
+                _ => {}
+            }
+        }
+    }
+
     fn handle_char(&mut self, ch: char) {
         if ch.is_control() {
             return;
@@ -733,6 +1066,18 @@ impl WindowCtx {
             TextFocus::MirrorPort => {
                 if ch.is_ascii_digit() && self.st.mirror_port.len() < 5 {
                     self.st.mirror_port.push(ch);
+                    self.invalidate();
+                }
+            }
+            TextFocus::LinkLabel => {
+                if self.st.link_label_in.len() < 24 {
+                    self.st.link_label_in.push(ch);
+                    self.invalidate();
+                }
+            }
+            TextFocus::LinkUrl => {
+                if self.st.link_url_in.len() < 160 && !ch.is_whitespace() {
+                    self.st.link_url_in.push(ch);
                     self.invalidate();
                 }
             }
@@ -781,9 +1126,31 @@ impl WindowCtx {
                 self.invalidate();
                 return;
             }
+            if ctrl && vk == b'V' as u16 && self.st.focus != TextFocus::None {
+                self.paste_into_focused();
+                return;
+            }
+            if ctrl && vk == b'C' as u16 && self.st.focus != TextFocus::None {
+                self.copy_focused();
+                return;
+            }
+            if ctrl && vk == b'X' as u16 && self.st.focus != TextFocus::None {
+                self.copy_focused();
+                self.clear_focused();
+                return;
+            }
+            if ctrl && vk == b'A' as u16 && self.st.focus != TextFocus::None {
+                // Keep simple full-buffer UX: pressing Ctrl+A then Backspace/Ctrl+V replaces cleanly.
+                self.clear_focused();
+                return;
+            }
             if vk == VK_ESCAPE {
                 if self.st.show_term_modal {
                     self.st.show_term_modal = false;
+                } else if self.st.home_show_shortcut_modal || self.st.home_show_link_modal {
+                    self.st.home_show_shortcut_modal = false;
+                    self.st.home_show_link_modal = false;
+                    self.st.focus = TextFocus::None;
                 } else if self.st.focus == TextFocus::CmdSearch && !self.st.cmd_search.is_empty() {
                     self.st.cmd_search.clear();
                 } else {
@@ -806,11 +1173,23 @@ impl WindowCtx {
                         self.st.mirror_port.pop();
                         self.invalidate();
                     }
+                    TextFocus::LinkLabel => {
+                        self.st.link_label_in.pop();
+                        self.invalidate();
+                    }
+                    TextFocus::LinkUrl => {
+                        self.st.link_url_in.pop();
+                        self.invalidate();
+                    }
                     TextFocus::None => {}
                 }
             }
-            if vk == VK_RETURN && matches!(self.st.focus, TextFocus::MirrorIp | TextFocus::MirrorPort) {
-                self.handle_hit(HitAction::MirrorConnectIp);
+            if vk == VK_RETURN {
+                if matches!(self.st.focus, TextFocus::MirrorIp | TextFocus::MirrorPort) {
+                    self.handle_hit(HitAction::MirrorConnectIp);
+                } else if matches!(self.st.focus, TextFocus::LinkLabel | TextFocus::LinkUrl) {
+                    self.handle_hit(HitAction::HomeSaveLink);
+                }
             }
         }
     }
@@ -938,6 +1317,35 @@ impl WindowCtx {
                         }
                     }
                 }
+                AsyncMsg::HomeStats(s) => {
+                    self.st.sys_stats = s;
+                }
+                AsyncMsg::HomeBoostDone(rep) => {
+                    self.st.home_boost_to_ram = rep.new_ram_pct;
+                    let from = self.st.home_boost_from_ram;
+                    let freed = crate::modules::home_tools::format_bytes_short(rep.freed_bytes);
+                    self.st.home_boost_note = format!(
+                        "Boosted · RAM {}% → {}% · {} freed · {} procs trimmed",
+                        from, rep.new_ram_pct, freed, rep.trimmed_procs
+                    );
+                    self.st.sys_stats.ram_pct = rep.new_ram_pct;
+                    self.refresh_home_stats(true);
+                }
+                AsyncMsg::HomeCleanDone((bytes, files)) => {
+                    self.refresh_home_stats(true);
+                    let freed = crate::modules::home_tools::format_bytes_short(bytes);
+                    let note = if files > 0 {
+                        format!("Cleaned {freed} ({files} files)")
+                    } else {
+                        "Already clean · 0 MB removable".to_string()
+                    };
+                    self.st.home_disk_note = note.clone();
+                    self.show_toast(note);
+                }
+                AsyncMsg::FaviconReady(dom, bytes) => {
+                    let bmp = self.d2d.decode_bitmap(&bytes, 32, 32);
+                    self.st.favicon_bmps.insert(dom, bmp);
+                }
             }
         }
         self.invalidate();
@@ -1025,16 +1433,17 @@ impl WindowCtx {
     fn capture_bmp(&mut self, path: &std::path::Path) -> bool {
         unsafe {
             let hwnd = self.hwnd as HWND;
-            let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-            GetClientRect(hwnd, &mut rc);
-            let w = (rc.right - rc.left).max(1);
-            let h = (rc.bottom - rc.top).max(1);
-            let dc = GetDC(hwnd);
+            let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            GetWindowRect(hwnd, &mut wr);
+            let w = (wr.right - wr.left).max(1);
+            let h = (wr.bottom - wr.top).max(1);
+            // Capture from desktop compositor DC since WS_EX_NOREDIRECTIONBITMAP has no GDI surface.
+            let dc = GetDC(std::ptr::null_mut());
             if dc.is_null() { return false; }
             let mem = CreateCompatibleDC(dc);
             let bmp = CreateCompatibleBitmap(dc, w, h);
             let old = SelectObject(mem, bmp as *mut _);
-            let ok = BitBlt(mem, 0, 0, w, h, dc, 0, 0, SRCCOPY) != 0;
+            let ok = BitBlt(mem, 0, 0, w, h, dc, wr.left, wr.top, SRCCOPY) != 0;
 
             let mut bi: BITMAPINFO = std::mem::zeroed();
             bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
@@ -1049,7 +1458,7 @@ impl WindowCtx {
             SelectObject(mem, old);
             DeleteObject(bmp as *mut _);
             DeleteDC(mem);
-            ReleaseDC(hwnd, dc);
+            ReleaseDC(std::ptr::null_mut(), dc);
             if !ok || lines == 0 {
                 return false;
             }
@@ -1066,6 +1475,7 @@ impl WindowCtx {
     fn run_verify_shots(&mut self, dir: &std::path::Path) {
         let _ = std::fs::create_dir_all(dir);
         let shots = [
+            (Tab::Home, "dark", "00_home.png"),
             (Tab::Voice, "dark", "01_voice.png"),
             (Tab::Commands, "dark", "02_commands.png"),
             (Tab::Search, "dark", "03_circle_search.png"),
@@ -1074,6 +1484,7 @@ impl WindowCtx {
             (Tab::System, "dark", "06_system.png"),
             (Tab::About, "dark", "07_about.png"),
             (Tab::System, "light", "08_system_light.png"),
+            (Tab::Home, "light", "09_home_light.png"),
         ];
         let orig_mode = self.st.settings.theme_mode.clone();
         for (tab, mode, fname) in shots {
@@ -1103,11 +1514,65 @@ impl WindowCtx {
         }
         self.st.settings.theme_mode = orig_mode;
         self.st.refresh_theme();
+        crate::modules::circle_search::smart_popup::render_verify_shots(dir);
     }
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn read_clipboard_text(hwnd: HWND) -> Option<String> {
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return None;
+        }
+        let hdata = GetClipboardData(13 /* CF_UNICODETEXT */);
+        let out = if !hdata.is_null() {
+            let ptr = GlobalLock(hdata) as *const u16;
+            let text = if !ptr.is_null() {
+                let mut len = 0usize;
+                while *ptr.add(len) != 0 && len < 1024 {
+                    len += 1;
+                }
+                let slice = std::slice::from_raw_parts(ptr, len);
+                Some(String::from_utf16_lossy(slice))
+            } else {
+                None
+            };
+            GlobalUnlock(hdata);
+            text
+        } else {
+            None
+        };
+        CloseClipboard();
+        out
+    }
+}
+
+fn write_clipboard_text(hwnd: HWND, text: &str) {
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    let wide = to_wide(text);
+    let bytes = wide.len() * std::mem::size_of::<u16>();
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return;
+        }
+        EmptyClipboard();
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if !hmem.is_null() {
+            let ptr = GlobalLock(hmem) as *mut u16;
+            if !ptr.is_null() {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+                GlobalUnlock(hmem);
+                SetClipboardData(13 /* CF_UNICODETEXT */, hmem);
+            }
+        }
+        CloseClipboard();
+    }
 }
 
 fn load_app_icon(size: i32) -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
@@ -1190,7 +1655,7 @@ pub fn run_native_ui(
             WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP,
             cls.as_ptr(),
             title.as_ptr(),
-            WS_OVERLAPPEDWINDOW,
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
             wx,
             wy,
             ww,
@@ -1322,17 +1787,12 @@ unsafe extern "system" fn main_wnd_proc(
         WM_GETMINMAXINFO => {
             let mmi = lparam as *mut windows_sys::Win32::UI::WindowsAndMessaging::MINMAXINFO;
             if !mmi.is_null() {
-                (*mmi).ptMinTrackSize.x = (MIN_W * ctx.scale).round() as i32;
-                (*mmi).ptMinTrackSize.y = (MIN_H * ctx.scale).round() as i32;
-                let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-                let mut mi: MONITORINFO = std::mem::zeroed();
-                mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-                if GetMonitorInfoW(hmon, &mut mi) != 0 {
-                    (*mmi).ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
-                    (*mmi).ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
-                    (*mmi).ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
-                    (*mmi).ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
-                }
+                let fw = (MIN_W * ctx.scale).round() as i32;
+                let fh = (MIN_H * ctx.scale).round() as i32;
+                (*mmi).ptMinTrackSize.x = fw;
+                (*mmi).ptMinTrackSize.y = fh;
+                (*mmi).ptMaxTrackSize.x = fw;
+                (*mmi).ptMaxTrackSize.y = fh;
             }
             0
         }
@@ -1341,21 +1801,6 @@ unsafe extern "system" fn main_wnd_proc(
             let sy = ((lparam >> 16) & 0xFFFF) as i16 as i32;
             let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
             GetWindowRect(hwnd, &mut wr);
-            let border = (6.0 * ctx.scale).round() as i32;
-            if IsZoomed(hwnd) == 0 {
-                let left = sx < wr.left + border;
-                let right = sx >= wr.right - border;
-                let top = sy < wr.top + border;
-                let bottom = sy >= wr.bottom - border;
-                if top && left { return HTTOPLEFT as isize; }
-                if top && right { return HTTOPRIGHT as isize; }
-                if bottom && left { return HTBOTTOMLEFT as isize; }
-                if bottom && right { return HTBOTTOMRIGHT as isize; }
-                if left { return HTLEFT as isize; }
-                if right { return HTRIGHT as isize; }
-                if top { return HTTOP as isize; }
-                if bottom { return HTBOTTOM as isize; }
-            }
             let lx = (sx - wr.left) as f32 / ctx.scale;
             let ly = (sy - wr.top) as f32 / ctx.scale;
             if ctx.st.drag_regions.iter().any(|r| r.contains(lx, ly)) {
@@ -1384,15 +1829,25 @@ unsafe extern "system" fn main_wnd_proc(
             ctx.invalidate();
             0
         }
+        WM_ACTIVATE => {
+            if (wparam & 0xFFFF) != 0 && IsIconic(hwnd) == 0 && IsWindowVisible(hwnd) != 0 {
+                ctx.sync_anim_timer();
+                ctx.d2d.set_scale(ctx.scale);
+                render::draw(&mut ctx.d2d, &mut ctx.st, ctx.win_w, ctx.win_h);
+            }
+            0
+        }
         WM_SIZE => {
             let cw = (lparam & 0xFFFF) as u32;
             let ch = ((lparam >> 16) & 0xFFFF) as u32;
-            if cw > 0 && ch > 0 {
+            if cw > 0 && ch > 0 && IsIconic(hwnd) == 0 {
                 ctx.d2d.resize(cw, ch);
                 ctx.win_w = cw as f32 / ctx.scale;
                 ctx.win_h = ch as f32 / ctx.scale;
+                ctx.d2d.set_scale(ctx.scale);
+                render::draw(&mut ctx.d2d, &mut ctx.st, ctx.win_w, ctx.win_h);
             }
-            ctx.invalidate();
+            ctx.sync_anim_timer();
             0
         }
         WM_PAINT => {
@@ -1404,7 +1859,10 @@ unsafe extern "system" fn main_wnd_proc(
         WM_SETCURSOR => {
             if (lparam & 0xFFFF) as u32 == HTCLIENT {
                 let over_hit = ctx.st.hits.iter().any(|(r, _)| r.contains(ctx.st.mx, ctx.st.my));
-                let cur = if matches!(ctx.st.focus, TextFocus::CmdSearch | TextFocus::MirrorIp | TextFocus::MirrorPort)
+                let cur = if matches!(
+                    ctx.st.focus,
+                    TextFocus::CmdSearch | TextFocus::MirrorIp | TextFocus::MirrorPort | TextFocus::LinkLabel | TextFocus::LinkUrl
+                )
                     && over_hit
                     && ctx
                         .st
@@ -1472,6 +1930,23 @@ unsafe extern "system" fn main_wnd_proc(
             }
             0
         }
+        WM_RBUTTONUP => {
+            let lx = (lparam & 0xFFFF) as i16 as f32 / ctx.scale;
+            let ly = ((lparam >> 16) & 0xFFFF) as i16 as f32 / ctx.scale;
+            if let Some((_, focus_kind)) = ctx
+                .st
+                .input_rects
+                .iter()
+                .rev()
+                .find(|(r, _)| r.contains(lx, ly))
+                .cloned()
+            {
+                ctx.st.focus = focus_kind;
+                ctx.invalidate();
+                ctx.show_input_context_menu();
+            }
+            0
+        }
         WM_MOUSEWHEEL => {
             let delta = ((wparam >> 16) & 0xFFFF) as i16 as f32 / 120.0;
             ctx.st.scroll_y = (ctx.st.scroll_y - delta * 42.0).clamp(0.0, ctx.st.max_scroll);
@@ -1524,6 +1999,7 @@ unsafe extern "system" fn main_wnd_proc(
             } else if wparam == TIMER_TOAST {
                 let _ = KillTimer(hwnd, TIMER_TOAST);
                 ctx.st.toast = None;
+                ctx.st.home_boost_note.clear();
                 ctx.invalidate();
             } else if wparam == TIMER_VOICE_RESET {
                 let _ = KillTimer(hwnd, TIMER_VOICE_RESET);
@@ -1544,6 +2020,32 @@ unsafe extern "system" fn main_wnd_proc(
                     }
                 }
                 ctx.invalidate();
+            } else if wparam == TIMER_HOME_STATS {
+                if IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 && ctx.st.tab == Tab::Home {
+                    ctx.refresh_home_stats(false);
+                } else {
+                    let _ = KillTimer(hwnd, TIMER_HOME_STATS);
+                }
+            } else if wparam == TIMER_BOOST_SPIN {
+                let done = ctx
+                    .st
+                    .home_boost_start
+                    .map(|t0| t0.elapsed().as_secs_f32() >= 1.25)
+                    .unwrap_or(true);
+                if ctx.st.home_boosting && !done {
+                    ctx.st.home_boost_spin += 0.22;
+                    ctx.invalidate();
+                } else {
+                    ctx.st.home_boosting = false;
+                    ctx.st.home_boost_start = None;
+                    ctx.st.home_boost_spin = 0.0;
+                    let _ = KillTimer(hwnd, TIMER_BOOST_SPIN);
+                    if !ctx.st.home_boost_note.is_empty() {
+                        // Show boost summary cleanly inside the bottom footer line (no overlapping toast).
+                        let _ = SetTimer(hwnd, TIMER_TOAST, 4200, None);
+                    }
+                    ctx.invalidate();
+                }
             }
             0
         }

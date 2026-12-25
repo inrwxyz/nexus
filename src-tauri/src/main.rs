@@ -166,6 +166,7 @@ fn main() {
         server::start_server(settings_state.clone());
         companion::warm_up();
         trackpad::start_trackpad_listener(settings_state.clone());
+        modules::circle_search::bind_shared_settings(settings_state.clone());
         modules::circle_search::init(&initial);
         modules::scrcpy::sync_with_settings(&initial);
 

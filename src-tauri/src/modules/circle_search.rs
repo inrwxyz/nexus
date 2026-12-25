@@ -17,6 +17,8 @@ pub mod ocr;
 mod overlay_ui;
 #[path = "cs/shazam.rs"]
 mod shazam;
+#[path = "cs/smart_popup.rs"]
+pub mod smart_popup;
 #[path = "cs/trigger_pill.rs"]
 mod trigger_pill;
 #[path = "cs/translate.rs"]
@@ -46,6 +48,7 @@ pub use voice_cmd::parse_voice_overlay_command;
 struct Runtime {
     frozen: Mutex<Option<capture::FrozenFrame>>,
     settings: Mutex<AuraSettings>,
+    shared_settings: Mutex<Option<Arc<Mutex<AuraSettings>>>>,
     overlay_spawning: AtomicBool,
 }
 
@@ -54,6 +57,7 @@ fn rt() -> &'static Runtime {
     RT.get_or_init(|| Runtime {
         frozen: Mutex::new(None),
         settings: Mutex::new(AuraSettings::default()),
+        shared_settings: Mutex::new(None),
         overlay_spawning: AtomicBool::new(false),
     })
 }
@@ -125,6 +129,26 @@ fn is_active_now(s: &AuraSettings) -> bool {
     s.module_should_run_now("search")
 }
 
+/// Stores the app-wide shared settings handle so floating-toolbar drags & menu toggles stay in sync.
+pub fn bind_shared_settings(shared: Arc<Mutex<AuraSettings>>) {
+    *rt().shared_settings.lock().unwrap() = Some(shared);
+}
+
+/// Persists the preferred browser selected from the Smart Search popup switcher.
+pub fn save_home_browser(browser_id: String) {
+    let mut s = if let Some(shared) = rt().shared_settings.lock().unwrap().as_ref() {
+        let mut g = shared.lock().unwrap();
+        g.home.browser = browser_id;
+        g.clone()
+    } else {
+        let mut loaded = crate::settings::load_settings();
+        loaded.home.browser = browser_id;
+        loaded
+    };
+    crate::settings::save_settings(&mut s);
+    *rt().settings.lock().unwrap() = s;
+}
+
 /// Called once on app startup.
 pub fn init(initial_settings: &AuraSettings) {
     sync_with_settings(initial_settings, false);
@@ -143,7 +167,58 @@ pub fn sync_with_settings(settings: &AuraSettings, user_interacted: bool) {
     let cb = trigger_callback();
 
     let _ = hotkey::sync(active, &normalized.circle_search.hotkey, cb.clone());
-    trigger_pill::set_enabled(active && normalized.circle_search.on_screen_trigger, cb);
+    let tb_cfg = trigger_pill::ToolbarConfig {
+        enabled: normalized.circle_search.on_screen_trigger,
+        edge: normalized.home.toolbar_edge.clone(),
+        offset: normalized.home.toolbar_offset,
+        auto_hide: normalized.home.toolbar_auto_hide,
+        is_light: crate::ui::theme::Theme::from_mode(&normalized.theme_mode).is_light,
+        quick_links_enabled: normalized.home.quick_links_enabled,
+        shortcuts: normalized.home.shortcuts.clone(),
+        browser: normalized.home.browser.clone(),
+        quick_links: normalized
+            .home
+            .quick_links
+            .iter()
+            .map(|l| (l.label.clone(), l.url.clone()))
+            .collect(),
+    };
+    let cbs = trigger_pill::ToolbarCallbacks {
+        on_circle_search: cb,
+        on_open_nexus: Arc::new(crate::ui::request_show_window),
+        on_layout_changed: Arc::new(|edge, offset, auto_hide| {
+            let mut s = if let Some(shared) = rt().shared_settings.lock().unwrap().as_ref() {
+                let mut g = shared.lock().unwrap();
+                g.home.toolbar_edge = edge.clone();
+                g.home.toolbar_offset = offset;
+                g.home.toolbar_auto_hide = auto_hide;
+                g.clone()
+            } else {
+                let mut loaded = crate::settings::load_settings();
+                loaded.home.toolbar_edge = edge;
+                loaded.home.toolbar_offset = offset;
+                loaded.home.toolbar_auto_hide = auto_hide;
+                loaded
+            };
+            crate::settings::save_settings(&mut s);
+            *rt().settings.lock().unwrap() = s;
+        }),
+        on_hide_toolbar: Arc::new(|| {
+            let mut s = if let Some(shared) = rt().shared_settings.lock().unwrap().as_ref() {
+                let mut g = shared.lock().unwrap();
+                g.circle_search.on_screen_trigger = false;
+                g.clone()
+            } else {
+                let mut loaded = crate::settings::load_settings();
+                loaded.circle_search.on_screen_trigger = false;
+                loaded
+            };
+            crate::settings::save_settings(&mut s);
+            *rt().settings.lock().unwrap() = s;
+            trigger_pill::set_enabled(false, trigger_callback());
+        }),
+    };
+    trigger_pill::sync_toolbar(tb_cfg, cbs);
 
     if !active {
         music::destroy_music_pill();
@@ -277,6 +352,14 @@ pub fn trigger_circle_search() -> Result<(), String> {
     }
     std::thread::spawn(spawn_circle_search_overlay);
     Ok(())
+}
+
+/// Launches desktop audio + SMTC song recognition directly from the edge toolbar.
+pub fn trigger_music_search() {
+    unlock_boot();
+    crate::runtime::spawn(async {
+        let _ = music::recognize_desktop_music_impl().await;
+    });
 }
 
 pub async fn process_circle_selection(

@@ -142,6 +142,63 @@ fn default_theme_mode() -> String {
     "dark".to_string()
 }
 
+fn default_shortcuts() -> Vec<String> {
+    vec![
+        "cts".to_string(),
+        "bing".to_string(),
+        "calc".to_string(),
+        "shots".to_string(),
+        "notepad".to_string(),
+    ]
+}
+
+fn default_toolbar_edge() -> String {
+    "right".to_string()
+}
+
+fn default_toolbar_offset() -> f32 {
+    0.5
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickLink {
+    pub label: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HomeConfig {
+    #[serde(default = "default_shortcuts")]
+    pub shortcuts: Vec<String>,
+    #[serde(default)]
+    pub quick_links_enabled: bool,
+    #[serde(default)]
+    pub quick_links: Vec<QuickLink>,
+    #[serde(default = "default_toolbar_edge")]
+    pub toolbar_edge: String,
+    #[serde(default = "default_toolbar_offset")]
+    pub toolbar_offset: f32,
+    #[serde(default)]
+    pub toolbar_auto_hide: bool,
+    #[serde(default)]
+    pub browser: String,
+}
+
+impl Default for HomeConfig {
+    fn default() -> Self {
+        Self {
+            shortcuts: default_shortcuts(),
+            quick_links_enabled: false,
+            quick_links: Vec::new(),
+            toolbar_edge: default_toolbar_edge(),
+            toolbar_offset: default_toolbar_offset(),
+            toolbar_auto_hide: false,
+            browser: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AuraSettings {
@@ -162,6 +219,8 @@ pub struct AuraSettings {
     pub circle_search: CircleSearchConfig,
     #[serde(default)]
     pub companion: CompanionConfig,
+    #[serde(default)]
+    pub home: HomeConfig,
 }
 
 impl AuraSettings {
@@ -220,6 +279,42 @@ impl AuraSettings {
         if !self.island_animations {
             self.show_on_island = false;
         }
+        // Normalize Home shortcuts (unique valid built-in IDs, max 5)
+        let mut clean_sc = Vec::new();
+        for id in self.home.shortcuts.drain(..) {
+            if crate::modules::home_tools::is_valid_shortcut_id(&id) && !clean_sc.contains(&id) {
+                clean_sc.push(id);
+                if clean_sc.len() >= crate::modules::home_tools::MAX_SHORTCUTS {
+                    break;
+                }
+            }
+        }
+        self.home.shortcuts = clean_sc;
+        // Normalize Quick Links (safe HTTP/HTTPS URLs only, hard cap 3)
+        let mut clean_links = Vec::new();
+        for lk in self.home.quick_links.drain(..) {
+            if let Some(url) = crate::modules::home_tools::normalize_quick_url(&lk.url) {
+                let dom = crate::modules::home_tools::extract_domain(&url);
+                let label = if lk.label.trim().is_empty() {
+                    dom.clone()
+                } else {
+                    lk.label.trim().chars().take(24).collect()
+                };
+                clean_links.push(QuickLink { label, url });
+                if clean_links.len() >= crate::modules::home_tools::MAX_QUICK_LINKS {
+                    break;
+                }
+            }
+        }
+        self.home.quick_links = clean_links;
+        if !matches!(self.home.toolbar_edge.as_str(), "right" | "left" | "top") {
+            self.home.toolbar_edge = default_toolbar_edge();
+        }
+        if !self.home.toolbar_offset.is_finite() {
+            self.home.toolbar_offset = default_toolbar_offset();
+        } else {
+            self.home.toolbar_offset = self.home.toolbar_offset.clamp(0.08, 0.92);
+        }
     }
 
     /// Preserves backend-owned companion pairing state when settings are saved from the UI or HTTP API.
@@ -244,6 +339,7 @@ impl Default for AuraSettings {
             modules: default_modules(),
             circle_search: CircleSearchConfig::default(),
             companion: CompanionConfig::default(),
+            home: HomeConfig::default(),
         }
     }
 }
@@ -517,5 +613,25 @@ mod tests {
         parsed.show_on_island = true;
         parsed.normalize();
         assert!(!parsed.show_on_island);
+    }
+
+    #[test]
+    fn normalizes_home_quick_links_cap_and_toolbar_edge() {
+        let mut s = AuraSettings::default();
+        assert!(!s.home.quick_links_enabled);
+        s.home.toolbar_edge = "bottom".to_string();
+        s.home.toolbar_offset = 2.5;
+        s.home.quick_links = vec![
+            QuickLink { label: "One".into(), url: "github.com".into() },
+            QuickLink { label: "Bad".into(), url: "javascript:alert(1)".into() },
+            QuickLink { label: "Two".into(), url: "https://youtube.com".into() },
+            QuickLink { label: "Three".into(), url: "https://google.com".into() },
+            QuickLink { label: "Overflow".into(), url: "https://example.com".into() },
+        ];
+        s.normalize();
+        assert_eq!(s.home.toolbar_edge, "right");
+        assert!((s.home.toolbar_offset - 0.92).abs() < 0.001);
+        assert_eq!(s.home.quick_links.len(), 3);
+        assert_eq!(s.home.quick_links[0].url, "https://github.com");
     }
 }

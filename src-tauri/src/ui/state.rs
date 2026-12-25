@@ -1,8 +1,10 @@
 //! UI state, layout rectangles, and hit-test actions for the native Direct2D Nexus window.
 
+use crate::modules::home_tools::SystemStats;
 use crate::settings::AuraSettings;
 use crate::ui::theme::Theme;
 use nexus_mirror_engine::DeviceInfo;
+use std::collections::HashMap;
 
 pub const TOP_BAR_H: f32 = 36.0;
 pub const BOT_BAR_H: f32 = 28.0;
@@ -26,6 +28,7 @@ impl Rect {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
+    Home,
     Voice,
     Commands,
     Search,
@@ -36,7 +39,8 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 7] = [
+    pub const ALL: [Tab; 8] = [
+        Tab::Home,
         Tab::Voice,
         Tab::Search,
         Tab::Companion,
@@ -48,6 +52,7 @@ impl Tab {
 
     pub fn title(self) -> &'static str {
         match self {
+            Tab::Home => "Home",
             Tab::Voice => "Voice",
             Tab::Commands => "Commands",
             Tab::Search => "Circle to Search",
@@ -65,16 +70,35 @@ pub enum TextFocus {
     CmdSearch,
     MirrorIp,
     MirrorPort,
+    LinkLabel,
+    LinkUrl,
 }
 
 #[derive(Debug, Clone)]
 pub enum HitAction {
     Nav(Tab),
     WinMinimize,
-    WinMaximize,
     WinClose,
     FocusInput(TextFocus),
     ClearCmdSearch,
+
+    // Home
+    HomeBoost,
+    HomeCleanDisk,
+    HomeStorageCheckup,
+    HomeToggleToolbar,
+    HomeToggleAutoHide,
+    HomeLaunchShortcut(String),
+    HomeRemoveShortcut(String),
+    HomeOpenAddShortcut,
+    HomeAddShortcut(String),
+    HomeToggleQuickLinks,
+    HomeCycleBrowser,
+    HomeOpenAddLink,
+    HomeSaveLink,
+    HomeOpenLink(String),
+    HomeRemoveLink(usize),
+    HomeCloseModal,
 
     // Voice
     ToggleMicMute,
@@ -298,6 +322,24 @@ pub struct UiState {
 
     // Transient feedback
     pub toast: Option<String>,
+
+    // Home dashboard state
+    pub sys_stats: SystemStats,
+    pub home_boosting: bool,
+    pub home_boost_spin: f32,
+    pub home_boost_start: Option<std::time::Instant>,
+    pub home_boost_from_ram: u32,
+    pub home_boost_to_ram: u32,
+    pub home_boost_note: String,
+    pub home_disk_note: String,
+    pub home_storage_note: String,
+    pub home_show_shortcut_modal: bool,
+    pub home_show_link_modal: bool,
+    pub link_label_in: String,
+    pub link_url_in: String,
+    pub input_rects: Vec<(Rect, TextFocus)>,
+    pub favicon_bmps: HashMap<String, Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
+    pub favicon_requested: HashMap<String, bool>,
 }
 
 impl UiState {
@@ -315,7 +357,7 @@ impl UiState {
         Self {
             settings,
             theme,
-            tab: Tab::Voice,
+            tab: Tab::Home,
             scroll_y: 0.0,
             max_scroll: 0.0,
             content_clip: Rect::new(0.0, TOP_BAR_H, 800.0, 460.0),
@@ -370,6 +412,23 @@ impl UiState {
             update_status: String::new(),
 
             toast: None,
+
+            sys_stats: crate::modules::home_tools::collect_system_stats(false),
+            home_boosting: false,
+            home_boost_spin: 0.0,
+            home_boost_start: None,
+            home_boost_from_ram: 0,
+            home_boost_to_ram: 0,
+            home_boost_note: String::new(),
+            home_disk_note: String::new(),
+            home_storage_note: String::new(),
+            home_show_shortcut_modal: false,
+            home_show_link_modal: false,
+            link_label_in: String::new(),
+            link_url_in: String::new(),
+            input_rects: Vec::new(),
+            favicon_bmps: HashMap::new(),
+            favicon_requested: HashMap::new(),
         }
     }
 
@@ -399,10 +458,11 @@ mod tests {
     use super::Tab;
 
     #[test]
-    fn places_commands_tab_between_system_and_about() {
+    fn places_home_first_and_commands_between_system_and_about() {
         assert_eq!(
             Tab::ALL,
             [
+                Tab::Home,
                 Tab::Voice,
                 Tab::Search,
                 Tab::Companion,

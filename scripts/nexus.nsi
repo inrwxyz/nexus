@@ -4,7 +4,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !define APPNAME "Nexus"
-!define APPVERSION "2.1.1"
+!define APPVERSION "2.2.0"
 !define COMPANY "Inexorion"
 !define EXENAME "nexus.exe"
 !define INSTALLDIR "$LOCALAPPDATA\Nexus"
