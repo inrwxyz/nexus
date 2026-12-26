@@ -20,7 +20,7 @@ pub(crate) fn build_lens_bridge_html(png_bytes: &[u8]) -> String {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Nexus — Google Lens</title>
+  <title>Inex Link — Google Lens</title>
   <style>
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
     html, body {{

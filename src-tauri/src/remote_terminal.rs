@@ -144,7 +144,7 @@ pub fn handle_http(
             stream,
             403,
             "Forbidden",
-            serde_json::json!({ "status": "error", "message": "Remote Terminal is disabled in Nexus PC settings" }),
+            serde_json::json!({ "status": "error", "message": "Remote Terminal is disabled in Inex Link settings" }),
         );
     }
 

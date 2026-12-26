@@ -14,6 +14,7 @@ use serde::Deserialize;
 static MIRROR: Mutex<Option<Arc<super::mirror::MirrorHandle>>> = Mutex::new(None);
 static MIRROR_META: Mutex<Option<ActiveMirrorMeta>> = Mutex::new(None);
 static MIRROR_GEN: AtomicU64 = AtomicU64::new(0);
+static MIRROR_STARTING: AtomicBool = AtomicBool::new(false);
 static ADB: Mutex<Option<AdbClient>> = Mutex::new(None);
 static SCRCPY_ENABLED: AtomicBool = AtomicBool::new(false);
 static LAST_AUTO_SAVED: Mutex<Option<(String, u16)>> = Mutex::new(None);
@@ -67,7 +68,7 @@ fn exe_dir() -> PathBuf {
 
 fn prefs_path() -> PathBuf {
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        let dir = PathBuf::from(local).join("Nexus");
+        let dir = PathBuf::from(local).join("InexLink");
         let _ = std::fs::create_dir_all(&dir);
         return dir.join("scrcpy-prefs.json");
     }
@@ -80,7 +81,7 @@ fn save_wireless_config(cfg: &WirelessConfig) {
         let _ = std::fs::write("wireless_device.json", &json);
         let _ = std::fs::write(exe_dir().join("wireless_device.json"), &json);
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            let p = PathBuf::from(local).join("Nexus");
+            let p = PathBuf::from(local).join("InexLink");
             let _ = std::fs::create_dir_all(&p);
             let _ = std::fs::write(p.join("wireless_device.json"), &json);
         }
@@ -145,7 +146,43 @@ pub async fn sc_devices() -> Result<Vec<DeviceInfo>, String> {
     }
 
     auto_save_permanent(&devs);
-    Ok(devs)
+    Ok(dedupe_devices(devs))
+}
+
+fn wireless_rank(serial: &str) -> u8 {
+    if serial.ends_with(":5555") {
+        0
+    } else if serial.starts_with("adb-") || serial.contains("_adb-tls-connect") {
+        1
+    } else {
+        2
+    }
+}
+
+/// Collapse duplicate entries for the same wireless phone (e.g., mDNS `adb-..._adb-tls-connect._tcp`
+/// alongside explicit `ip:ephemeral_port`), keeping USB devices distinct and preferring `:5555` > mDNS > ephemeral.
+pub fn dedupe_devices(devs: Vec<DeviceInfo>) -> Vec<DeviceInfo> {
+    let mut out: Vec<DeviceInfo> = Vec::with_capacity(devs.len());
+    for d in devs {
+        if !d.is_wireless || d.state != "device" || d.model.is_empty() || d.model == "Unknown" {
+            out.push(d);
+            continue;
+        }
+        if let Some(pos) = out.iter().position(|existing| {
+            existing.is_wireless
+                && existing.state == "device"
+                && existing.model.eq_ignore_ascii_case(&d.model)
+                && (existing.serial.starts_with("adb-") != d.serial.starts_with("adb-")
+                    || existing.serial == d.serial)
+        }) {
+            if wireless_rank(&d.serial) < wireless_rank(&out[pos].serial) {
+                out[pos] = d;
+            }
+        } else {
+            out.push(d);
+        }
+    }
+    out
 }
 
 pub fn sc_kill_adb() {
@@ -176,7 +213,7 @@ fn forget_saved_wireless() {
     *LAST_AUTO_SAVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let mut paths = vec![exe_dir().join("wireless_device.json"), PathBuf::from("wireless_device.json")];
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        paths.push(PathBuf::from(local).join("Nexus").join("wireless_device.json"));
+        paths.push(PathBuf::from(local).join("InexLink").join("wireless_device.json"));
     }
     for p in paths { let _ = std::fs::remove_file(p); }
 }
@@ -211,7 +248,7 @@ pub async fn sc_saved() -> Result<Option<WirelessConfig>, String> {
         PathBuf::from("wireless_device.json"),
     ];
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        candidate_paths.push(PathBuf::from(local).join("Nexus").join("wireless_device.json"));
+        candidate_paths.push(PathBuf::from(local).join("InexLink").join("wireless_device.json"));
     }
     for p in candidate_paths {
         if p.exists() {
@@ -317,11 +354,26 @@ fn is_current_mirror_gen(gen: u64) -> bool {
     MIRROR_GEN.load(Ordering::SeqCst) == gen
 }
 
+pub fn sc_starting() -> bool {
+    MIRROR_STARTING.load(Ordering::SeqCst)
+}
+
+struct StartingGuard(u64);
+impl Drop for StartingGuard {
+    fn drop(&mut self) {
+        if is_current_mirror_gen(self.0) {
+            MIRROR_STARTING.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
 pub async fn sc_start(opts: StartOpts) -> Result<String, String> {
     ensure_enabled()?;
     // Claim a unique launch generation and stop any existing window immediately so concurrent
     // Start/Restart/live-update calls can never open two mirror windows.
     let my_gen = MIRROR_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    MIRROR_STARTING.store(true, Ordering::SeqCst);
+    let _starting_guard = StartingGuard(my_gen);
     take_and_stop_active_mirror();
 
     let mut target_serial = opts.serial.clone();
@@ -470,6 +522,7 @@ pub async fn sc_live_update(mut opts: StartOpts) -> Result<(), String> {
 
 pub fn sc_stop() {
     MIRROR_GEN.fetch_add(1, Ordering::SeqCst);
+    MIRROR_STARTING.store(false, Ordering::SeqCst);
     take_and_stop_active_mirror();
 }
 
@@ -516,16 +569,44 @@ fn mdns_rows(text: &str, kind: &str) -> Vec<(String, String)> {
     }).collect()
 }
 
+/// Picks the pairing service advertised for this QR: prefers exact/substring name match,
+/// or falls back to a newly-appeared `_adb-tls-pairing._tcp` entry (some OEM ROMs ignore QR `S:`).
+fn pick_pairing_addr(
+    rows: &[(String, String)],
+    name: &str,
+    baseline: &std::collections::HashSet<String>,
+) -> Option<String> {
+    if let Some((_, addr)) = rows
+        .iter()
+        .find(|(n, _)| n == name || n.contains(name) || name.contains(n.as_str()))
+    {
+        return Some(addr.clone());
+    }
+    let fresh: Vec<&(String, String)> = rows
+        .iter()
+        .filter(|(n, a)| !baseline.contains(&format!("{n}|{a}")))
+        .collect();
+    if fresh.len() == 1 {
+        return Some(fresh[0].1.clone());
+    }
+    None
+}
+
 async fn qr_task(id: u64, name: String, pw: String) {
     let adb = match adb_client() { Ok(a) => a, Err(e) => return qr_set(id, "error", &e) };
-    qr_set(id, "waiting", "Scan the QR code on your phone");
+    let initial = adb_out(&adb, &["mdns", "services"]).await;
+    let baseline: std::collections::HashSet<String> = mdns_rows(&initial, "_adb-tls-pairing._tcp")
+        .into_iter()
+        .map(|(n, a)| format!("{n}|{a}"))
+        .collect();
+    qr_set(id, "waiting", "Scan in Wireless debugging → Pair with QR");
     let deadline = Instant::now() + Duration::from_secs(120);
     let pair_addr = loop {
         if !qr_live(id) { return; }
         if Instant::now() > deadline { return qr_set(id, "error", "QR timed out. Try again."); }
         let t = adb_out(&adb, &["mdns", "services"]).await;
         let rows = mdns_rows(&t, "_adb-tls-pairing._tcp");
-        if let Some((_, addr)) = rows.into_iter().find(|(n, _)| *n == name || n.contains(&name) || name.contains(n)) {
+        if let Some(addr) = pick_pairing_addr(&rows, &name, &baseline) {
             break addr;
         }
         tokio::time::sleep(Duration::from_millis(800)).await;
@@ -536,25 +617,27 @@ async fn qr_task(id: u64, name: String, pw: String) {
     let ip = pair_addr.split(':').next().unwrap_or("").to_string();
     qr_set(id, "pairing", "Paired! Connecting to phone…");
 
-    // Fast path: attempt direct connection to port 5555
-    if !ip.is_empty() {
-        let r5555 = adb_out(&adb, &["connect", &format!("{ip}:5555")]).await;
-        if r5555.contains("connected to") || r5555.contains("already connected") {
-            let cfg = WirelessConfig {
-                ip: ip.clone(),
-                port: 5555,
-                model: "Paired Phone".to_string(),
-                auto_reconnect: true,
-                last_connected_at: format!("{:?}", std::time::SystemTime::now()),
-            };
-            save_wireless_config(&cfg);
-            return qr_set(id, "done", &format!("{ip}:5555"));
+    // Let modern ADB auto-connect over `_adb-tls-connect._tcp` first (avoids duplicate device rows).
+    let auto_wait = Instant::now() + Duration::from_millis(3200);
+    while Instant::now() < auto_wait {
+        if !qr_live(id) { return; }
+        if let Ok(devs) = adb.list_devices().await {
+            if let Some(d) = devs.into_iter().find(|d| d.state == "device" && d.is_wireless) {
+                return qr_set(id, "done", &d.serial);
+            }
         }
+        tokio::time::sleep(Duration::from_millis(400)).await;
     }
 
-    let until = Instant::now() + Duration::from_secs(30);
+    // Fallback: connect explicitly over mDNS connect port or :5555 without persisting ephemeral ports.
+    let until = Instant::now() + Duration::from_secs(26);
     while Instant::now() < until {
         if !qr_live(id) { return; }
+        if let Ok(devs) = adb.list_devices().await {
+            if let Some(d) = devs.into_iter().find(|d| d.state == "device" && d.is_wireless) {
+                return qr_set(id, "done", &d.serial);
+            }
+        }
         let t = adb_out(&adb, &["mdns", "services"]).await;
         for (_, addr) in mdns_rows(&t, "_adb-tls-connect._tcp") {
             if addr.starts_with(&format!("{ip}:")) || ip.is_empty() {
@@ -562,14 +645,15 @@ async fn qr_task(id: u64, name: String, pw: String) {
                 if r.contains("connected to") || r.contains("already connected") {
                     if let Some((conn_ip, port)) = addr.split_once(':') {
                         if let Ok(p) = port.parse::<u16>() {
-                            let cfg = WirelessConfig {
-                                ip: conn_ip.to_string(),
-                                port: p,
-                                model: "Paired Phone".to_string(),
-                                auto_reconnect: true,
-                                last_connected_at: format!("{:?}", std::time::SystemTime::now()),
-                            };
-                            save_wireless_config(&cfg);
+                            if p == 5555 {
+                                save_wireless_config(&WirelessConfig {
+                                    ip: conn_ip.to_string(),
+                                    port: p,
+                                    model: "Paired Phone".to_string(),
+                                    auto_reconnect: true,
+                                    last_connected_at: format!("{:?}", std::time::SystemTime::now()),
+                                });
+                            }
                         }
                     }
                     return qr_set(id, "done", &addr);
@@ -579,14 +663,13 @@ async fn qr_task(id: u64, name: String, pw: String) {
         if !ip.is_empty() {
             let r = adb_out(&adb, &["connect", &format!("{ip}:5555")]).await;
             if r.contains("connected to") || r.contains("already connected") {
-                let cfg = WirelessConfig {
+                save_wireless_config(&WirelessConfig {
                     ip: ip.clone(),
                     port: 5555,
                     model: "Paired Phone".to_string(),
                     auto_reconnect: true,
                     last_connected_at: format!("{:?}", std::time::SystemTime::now()),
-                };
-                save_wireless_config(&cfg);
+                });
                 return qr_set(id, "done", &format!("{ip}:5555"));
             }
         }
@@ -599,7 +682,7 @@ pub fn sc_qr_start_matrix() -> Result<(usize, Vec<bool>), String> {
     ensure_enabled()?;
     let id = QR_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let u = uuid::Uuid::new_v4();
-    let name = format!("nexus-{}", &u.simple().to_string()[..6]);
+    let name = format!("inexlink-{}", &u.simple().to_string()[..6]);
     let pw = format!("{:06}", u.as_u128() % 1_000_000);
     let data = format!("WIFI:T:ADB;S:{name};P:{pw};;");
     let code = qrcode::QrCode::new(data.as_bytes()).map_err(|e| e.to_string())?;
@@ -609,7 +692,7 @@ pub fn sc_qr_start_matrix() -> Result<(usize, Vec<bool>), String> {
         .into_iter()
         .map(|c| c == qrcode::Color::Dark)
         .collect();
-    *QR_STATE.lock().unwrap() = (id, "waiting".into(), "Scan the QR code on your phone".into());
+    *QR_STATE.lock().unwrap() = (id, "waiting".into(), "Scan in Wireless debugging → Pair with QR".into());
     crate::runtime::spawn(qr_task(id, name, pw));
     Ok((w, bits))
 }
@@ -663,8 +746,50 @@ mod tests {
     #[test]
     fn sc_stop_advances_generation_to_cancel_stale_starts() {
         let g1 = MIRROR_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+        MIRROR_STARTING.store(true, Ordering::SeqCst);
         assert!(is_current_mirror_gen(g1));
+        assert!(sc_starting());
         sc_stop();
         assert!(!is_current_mirror_gen(g1));
+        assert!(!sc_starting());
+    }
+
+    #[test]
+    fn dedupe_devices_collapses_same_wireless_phone_and_keeps_usb() {
+        let devs = vec![
+            DeviceInfo { serial: "adb-b0f33732-XRdQL6._adb-tls-connect._tcp".into(), state: "device".into(), model: "RMX5070".into(), is_wireless: true },
+            DeviceInfo { serial: "192.168.0.155:38729".into(), state: "device".into(), model: "RMX5070".into(), is_wireless: true },
+            DeviceInfo { serial: "RE608EL1".into(), state: "device".into(), model: "RMX5070".into(), is_wireless: false },
+        ];
+        let out = dedupe_devices(devs);
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().any(|d| d.serial == "adb-b0f33732-XRdQL6._adb-tls-connect._tcp"));
+        assert!(out.iter().any(|d| d.serial == "RE608EL1"));
+
+        let with_5555 = vec![
+            DeviceInfo { serial: "adb-b0f33732-XRdQL6._adb-tls-connect._tcp".into(), state: "device".into(), model: "RMX5070".into(), is_wireless: true },
+            DeviceInfo { serial: "192.168.0.155:5555".into(), state: "device".into(), model: "RMX5070".into(), is_wireless: true },
+        ];
+        let out2 = dedupe_devices(with_5555);
+        assert_eq!(out2.len(), 1);
+        assert_eq!(out2[0].serial, "192.168.0.155:5555");
+    }
+
+    #[test]
+    fn pick_pairing_addr_matches_name_or_new_service_only() {
+        let mut base = std::collections::HashSet::new();
+        base.insert("old-phone|192.168.0.99:40000".to_string());
+        let rows = vec![
+            ("old-phone".into(), "192.168.0.99:40000".into()),
+            ("adb-b0f33732-XRdQL6".into(), "192.168.0.155:37825".into()),
+        ];
+        assert_eq!(
+            pick_pairing_addr(&rows, "inexlink-abc123", &base).as_deref(),
+            Some("192.168.0.155:37825")
+        );
+        assert_eq!(
+            pick_pairing_addr(&rows, "old-phone", &base).as_deref(),
+            Some("192.168.0.99:40000")
+        );
     }
 }

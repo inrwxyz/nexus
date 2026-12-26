@@ -72,12 +72,16 @@ pub enum TextFocus {
     MirrorPort,
     LinkLabel,
     LinkUrl,
+    AppSearch,
+    AppPath,
+    AppLabel,
 }
 
 #[derive(Debug, Clone)]
 pub enum HitAction {
     Nav(Tab),
     WinMinimize,
+    WinMaximize,
     WinClose,
     FocusInput(TextFocus),
     ClearCmdSearch,
@@ -92,6 +96,13 @@ pub enum HitAction {
     HomeRemoveShortcut(String),
     HomeOpenAddShortcut,
     HomeAddShortcut(String),
+    HomeToggleApps,
+    HomeOpenAddApp,
+    HomeSwitchAppModalTab(u8),
+    HomeAddScannedApp(usize),
+    HomeSaveAppPath,
+    HomeLaunchPinnedApp(usize),
+    HomeRemovePinnedApp(usize),
     HomeToggleQuickLinks,
     HomeCycleBrowser,
     HomeOpenAddLink,
@@ -115,6 +126,7 @@ pub enum HitAction {
     SetCsAction(&'static str),
     CycleCsLang,
     SetCsTranslateMode(&'static str),
+    SearchCycleBrowser,
 
     // Phone Link
     ToggleCompanionQr,
@@ -268,6 +280,7 @@ pub struct UiState {
     pub drag_regions: Vec<Rect>,
     pub focus: TextFocus,
     pub home_pulse: f32,
+    pub is_maximized: bool,
 
     // Voice
     pub mic_muted: bool,
@@ -299,6 +312,7 @@ pub struct UiState {
     pub mirror_devices: Vec<DeviceInfo>,
     pub mirror_checking: bool,
     pub mirror_running: bool,
+    pub mirror_starting: bool,
     pub mirror_status: String,
     pub mirror_ip: String,
     pub mirror_port: String,
@@ -334,11 +348,20 @@ pub struct UiState {
     pub home_storage_note: String,
     pub home_show_shortcut_modal: bool,
     pub home_show_link_modal: bool,
+    pub home_show_app_modal: bool,
+    pub home_app_modal_tab: u8,
+    pub app_search_in: String,
+    pub app_path_in: String,
+    pub app_label_in: String,
+    pub scanned_apps: Vec<crate::app_launcher::App>,
+    pub apps_modal_scroll: usize,
     pub link_label_in: String,
     pub link_url_in: String,
     pub input_rects: Vec<(Rect, TextFocus)>,
     pub favicon_bmps: HashMap<String, Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
     pub favicon_requested: HashMap<String, bool>,
+    pub ui_icon_bmps: HashMap<String, Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
+    pub app_icon_bmps: HashMap<String, Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>>,
 }
 
 impl UiState {
@@ -366,6 +389,7 @@ impl UiState {
             drag_regions: Vec::new(),
             focus: TextFocus::None,
             home_pulse: 0.0,
+            is_maximized: false,
 
             mic_muted: false,
             mic_device,
@@ -392,6 +416,7 @@ impl UiState {
             mirror_devices: Vec::new(),
             mirror_checking: false,
             mirror_running: crate::modules::scrcpy::sc_active(),
+            mirror_starting: crate::modules::scrcpy::sc_starting(),
             mirror_status: "Not running".to_string(),
             mirror_ip: "192.168.1.10".to_string(),
             mirror_port: "5555".to_string(),
@@ -423,11 +448,20 @@ impl UiState {
             home_storage_note: String::new(),
             home_show_shortcut_modal: false,
             home_show_link_modal: false,
+            home_show_app_modal: false,
+            home_app_modal_tab: 0,
+            app_search_in: String::new(),
+            app_path_in: String::new(),
+            app_label_in: String::new(),
+            scanned_apps: Vec::new(),
+            apps_modal_scroll: 0,
             link_label_in: String::new(),
             link_url_in: String::new(),
             input_rects: Vec::new(),
             favicon_bmps: HashMap::new(),
             favicon_requested: HashMap::new(),
+            ui_icon_bmps: HashMap::new(),
+            app_icon_bmps: HashMap::new(),
         }
     }
 

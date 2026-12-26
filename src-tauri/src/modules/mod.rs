@@ -1,3 +1,4 @@
+pub mod app_icons;
 pub mod circle_search;
 pub mod home_tools;
 pub mod mirror;

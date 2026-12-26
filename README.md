@@ -1,32 +1,41 @@
-# Nexus
+# Inex Link
 
 <div align="center">
-  <img src="assets/logo-512-clean.png" width="96" height="96" alt="Nexus Logo" />
-  <p>Windows desktop assistant and Android phone companion built with Rust, Win32 Direct2D/DirectWrite, and Kotlin.</p>
+  <img src="assets/logo-512-clean.png" width="96" height="96" alt="Inex Link Logo" />
+  <p>Windows desktop assistant and Android phone companion built with Rust, Win32 Direct2D/DirectComposition, and Kotlin.</p>
 </div>
 
 ---
 
 ## Overview
 
-Nexus combines local Windows controls, voice automation, Circle to Search, Phone Link, and ADB screen mirroring inside a native Direct2D desktop app (no WebView2 runtime required) with `Dark`, `Light`, and `System` themes.
+Inex Link combines a local PC dashboard, an anodized metal edge toolbar, Smart Search, voice automation, Circle to Search, Phone Link, and ADB screen mirroring inside a native Direct2D desktop app (no WebView2 runtime required) with opaque anodized metal `Dark`, `Light`, and `System` themes.
 
 ## Preview
 
 <div align="center">
-  <img src="assets/screenshots/nexus-showcase.gif" width="840" alt="Nexus v2.2.0 animated showcase" />
+  <img src="assets/screenshots/nexus-showcase.gif" width="840" alt="Inex Link v2.2.0 animated showcase" />
 </div>
 
 <details>
   <summary>Static overview collage</summary>
   <br />
   <div align="center">
-    <img src="assets/screenshots/nexus-overview.png" width="840" alt="Nexus v2.2.0 overview collage" />
+    <img src="assets/screenshots/nexus-overview.png" width="840" alt="Inex Link v2.2.0 overview collage" />
   </div>
 </details>
 
 ## Features
 
+- **Home Dashboard**:
+  - **System Memory & Temp**: live RAM/CPU/junk readout with one-click `Boost` (working-set trim and temp cleanup), `Disk Cleanup`, and `Storage Checkup` on `C:`.
+  - **Shortcuts (up to 9)**: uniform 4-column grid with true-color Fluent icons (`Circle to Search`, `Bing Translate`, `Calculator`, `Screenshots`, `Notepad`, `Snipping Tool`, `Recorder`, `Calendar`, `Task Manager`).
+  - **Apps & Folders (up to 12)**: master toggle placed at the left of the header (hides controls and list cleanly when off); pin Start Menu apps, `.exe`/`.lnk` paths, or folders with real Windows Shell icons (scripts such as `.bat`, `.cmd`, and `.ps1` are blocked).
+  - **Quick Links (up to 3)**: master toggle placed at the left of the header (hides controls, browser selector, and list when off) with an independent browser selector (`home.browser`) placed after `+ Add link`.
+- **Edge Toolbar & Smart Search**:
+  - Opaque anodized metal edge-docking toolbar (`54px` vertical on Left/Right, `50px` horizontal on Top) with `18px` rounded open corners, live RAM ring, 2-line upload/download network speed, true-color icons, and optional `Auto-hide` rounded edge strip.
+  - **`Apps` Slim Rail Flyout**: `54px` secondary rail with `16px` rounded corners and real Shell icons. Short lists (`<= 4`) open beside the `Apps` button; larger lists (`>= 5`) center vertically/horizontally on the toolbar. Auto-dismisses on outside left/right/middle click or `Esc`.
+  - **Smart Search Flyout**: single-layer anodized metal popup for local apps, folders, files, safe math, and browser search with native OS icons and an independent browser picker.
 - **Voice Automation**:
   - Wake-word triggers: `Hey Nexus` (default), `Jarvis`, and `Hey Nova`.
   - Voice-band speech filtering (`300–3400 Hz`) and Core Audio speaker-bleed checks to reduce accidental triggers.
@@ -36,33 +45,37 @@ Nexus combines local Windows controls, voice automation, Circle to Search, Phone
 - **Circle to Search (Native Direct2D Overlay)**:
   - Active-monitor freeze overlay with freehand lasso selection, draggable tool rail, offline Windows OCR, in-place or web Google Translate, Google Lens visual search, and WASAPI loopback music recognition.
   - **Known OCR Limitation:** Offline recognition relies on the built-in Windows OCR engine (`Windows.Media.Ocr`), which works best on light/white backgrounds. Text on dark or black backgrounds may be missed or misread due to this built-in Windows OCR limitation; dark-surface fallback passes improve some cases but do not fully resolve it.
-- **Phone Link (`NexusCompanion` Android App)**:
-  - Local Wi-Fi QR pairing with instant unpair sync and synced phone wallpaper preview.
+- **Phone Link (`Inex Link` Android App)**:
+  - Local Wi-Fi QR pairing (`inexlink://pair?...`) with pixel-snapped crisp QR codes, instant unpair sync, and synced phone wallpaper preview.
   - Wireless UDP trackpad, keyboard relay, background clipboard sync (text, links, images), PC-to-phone audio, and remote power controls.
+  - Built-in Android GitHub Releases updater with HTTPS allowlist, redirect validation, SHA-256 verification, and `FileProvider` install prompt.
   - **Opt-In Remote Terminal (Disabled by Default):** Requires explicitly acknowledging the security policy dialog on PC. Grants the paired phone Windows PowerShell access over local Wi-Fi. Provided as-is with no warranty; all commands and consequences are solely the user's responsibility.
 - **Screen Mirror**:
-  - Wired USB, wireless QR pairing, and persistent `:5555` Wi-Fi ADB streaming decoded with Windows Media Foundation + Direct3D 11 native window and WASAPI audio (`cpal`).
+  - Wired USB, wireless QR pairing (`_adb-tls-pairing._tcp` matching with `3.2s` mDNS auto-connect wait and duplicate wireless endpoint collapse), and persistent `:5555` Wi-Fi ADB streaming decoded with Windows Media Foundation + Direct3D 11 native window and WASAPI audio (`cpal`).
+  - Single-window Start/Stop lifecycle (`MIRROR_STARTING` guard + `external_stop` suppression) so restarting or clicking Start never spawns duplicate mirror windows.
 - **Inex Island Bridge & Updates**:
   - Named pipe bridge (`\\.\pipe\InexIslandNexus`) for Voice and Phone Link status when Inex Island is installed.
-  - Login autostart via Windows Registry (`Run` + `StartupApproved\Run`) and GitHub Releases update check.
+  - Login autostart via Windows Registry (`Run` + `StartupApproved\Run`) and GitHub Releases update check (`inrwxyz/inex-link`).
 
 ## Project Structure
 
 ```text
-nexus/
+inex-link/
 ├── mirror-engine/       # Rust ADB client, wireless pairing, and mirror stream engine
-├── src-tauri/src/       # Native Rust backend and Direct2D desktop app
-│   ├── ui/              # Win32 frameless window, tray icon, 7-tab Direct2D UI & 3 themes
-│   ├── modules/         # Circle to Search (cs/ + native overlay_ui.rs) & D3D11/MF Screen Mirror
-│   ├── executor/        # Command parser, chaining, timers, media & window actions
-│   ├── trackpad/        # UDP trackpad listener and input injection
-│   ├── pill/            # Floating Win32 status pill
-│   ├── companion.rs     # Pairing, auth, wallpaper cache & HTTP router
-│   ├── events.rs        # Native UI event bus and live mic level meter state
-│   ├── runtime.rs       # Shared Tokio runtime
-│   └── updater.rs       # GitHub Releases version check
-├── scripts/nexus.nsi    # NSIS Modern UI 2 installer script
-└── NexusCompanion/      # Kotlin + Jetpack Compose Android companion app
+├── src-tauri/
+│   ├── icons/           # App icons and embedded 48x48 true-color UI PNG icons (ui/)
+│   └── src/
+│       ├── ui/          # Win32 frameless window, tray icon, 8-tab Direct2D UI (render/, window/) & themes
+│       ├── modules/     # Circle to Search, Edge Toolbar, Apps Slim Rail, Smart Search, Screen Mirror & app_icons.rs
+│       ├── executor/    # Command parser, chaining, timers, media & window actions
+│       ├── trackpad/    # UDP trackpad listener and input injection
+│       ├── pill/        # Floating Win32 status pill
+│       ├── companion.rs # Pairing, auth, wallpaper cache & HTTP router
+│       ├── events.rs    # Native UI event bus and live mic level meter state
+│       ├── runtime.rs   # Shared Tokio runtime
+│       └── updater.rs   # GitHub Releases version check
+├── scripts/nexus.nsi    # NSIS Modern UI 2 installer script (outputs InexLink-<ver>-Setup.exe)
+└── NexusCompanion/      # Kotlin + Jetpack Compose Android companion app (com.inex.inexlink)
 ```
 
 ## Build
@@ -87,6 +100,14 @@ cd NexusCompanion
 ./gradlew assembleRelease
 ```
 
+## Changes in v2.2.0
+
+- Rebranded **Nexus → Inex Link** across PC (`inex-link`, `%LOCALAPPDATA%\InexLink`, `inexlink://pair`), Android (`com.inex.inexlink`), installer (`InexLink-2.2.0-Setup.exe`), updater (`inrwxyz/inex-link`), and Titanium Link Capsules icon set. *(Wake words `Hey Nexus`, `Jarvis`, `Hey Nova` and named pipe `\\.\pipe\InexIslandNexus` remain compatible.)*
+- Switched `Dark` and `Light` themes to opaque anodized metal shells with separated clean cards, removed the nested Smart Search inner box (single clean shell), and modularized `ui/render/`, `ui/window/`, and `modules/cs/trigger_pill_*.rs`.
+- Added the `Home` dashboard (`Boost`, `Disk Cleanup`, `Storage Checkup`, 4-column `Shortcuts`, toggle-gated 4-column `Apps & Folders` up to 12 with real Shell icons, and toggle-gated `Quick Links` with independent browser selection after `+ Add link`).
+- Updated the Edge Toolbar with 16 embedded true-color PNG icons, `18px` rounded open corners, rounded `Auto-hide` pill strip, compact `Auto-hide` micro-switch, and the `54px` `Apps` Slim Rail flyout (`16px` corners, centered on the toolbar for 5+ apps, auto-dismiss on outside left/right/middle click or `Esc`).
+- Fixed Screen Mirror single-window Start/Stop lifecycle, collapsed duplicate wireless ADB entries, enlarged pairing QR codes to crisp pixel-snapped `188x188 px` modules (`>= 4`-module quiet zone), and added the Android `AppUpdater` with SHA-256 verification.
+
 ## Changes in v2.1.1
 
 - Migrated the desktop UI renderer from `ID2D1HwndRenderTarget` to D3D11 + DXGI composition swap chain + DirectComposition (`ID2D1DeviceContext`) with WARP fallback.
@@ -96,7 +117,7 @@ cd NexusCompanion
 
 ## Changes in v2.1.0
 
-- Replaced Tauri v2 and WebView2 with a native Win32 + Direct2D/DirectWrite desktop UI across all 7 tabs (`Voice`, `Commands`, `Circle to Search`, `Phone Link`, `Screen Mirror`, `System`, `About`) with `Dark`, `Light`, and `System` theme modes.
+- Replaced Tauri v2 and WebView2 with a native Win32 + Direct2D/DirectWrite desktop UI across 7 tabs (`Voice`, `Commands`, `Circle to Search`, `Phone Link`, `Screen Mirror`, `System`, `About`) with `Dark`, `Light`, and `System` theme modes.
 - Ported the Circle to Search fullscreen overlay to Direct2D (`overlay_ui.rs`), fixing `rgb()`/`rgba()` background color parsing for in-place translation.
 - Added synced phone wallpaper preview inside Phone Link, live `cpal` mic input meter in Voice, and native Screen Mirror/QR controls.
 - Removed obsolete frontend assets (`ui/`, `styles-parts/`, `package.json`, Vite/Vitest configs, `tauri.conf.json`) and switched packaging to NSIS Modern UI 2 (`scripts/nexus.nsi`).

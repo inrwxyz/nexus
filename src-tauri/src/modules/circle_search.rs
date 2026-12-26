@@ -135,14 +135,14 @@ pub fn bind_shared_settings(shared: Arc<Mutex<AuraSettings>>) {
 }
 
 /// Persists the preferred browser selected from the Smart Search popup switcher.
-pub fn save_home_browser(browser_id: String) {
+pub fn save_search_browser(browser_id: String) {
     let mut s = if let Some(shared) = rt().shared_settings.lock().unwrap().as_ref() {
         let mut g = shared.lock().unwrap();
-        g.home.browser = browser_id;
+        g.home.search_browser = browser_id;
         g.clone()
     } else {
         let mut loaded = crate::settings::load_settings();
-        loaded.home.browser = browser_id;
+        loaded.home.search_browser = browser_id;
         loaded
     };
     crate::settings::save_settings(&mut s);
@@ -174,8 +174,11 @@ pub fn sync_with_settings(settings: &AuraSettings, user_interacted: bool) {
         auto_hide: normalized.home.toolbar_auto_hide,
         is_light: crate::ui::theme::Theme::from_mode(&normalized.theme_mode).is_light,
         quick_links_enabled: normalized.home.quick_links_enabled,
+        apps_enabled: normalized.home.apps_enabled,
+        pinned_apps: normalized.home.pinned_apps.clone(),
         shortcuts: normalized.home.shortcuts.clone(),
-        browser: normalized.home.browser.clone(),
+        quick_links_browser: normalized.home.browser.clone(),
+        search_browser: normalized.home.search_browser.clone(),
         quick_links: normalized
             .home
             .quick_links
@@ -216,6 +219,9 @@ pub fn sync_with_settings(settings: &AuraSettings, user_interacted: bool) {
             crate::settings::save_settings(&mut s);
             *rt().settings.lock().unwrap() = s;
             trigger_pill::set_enabled(false, trigger_callback());
+        }),
+        on_open_add_app: Arc::new(|| {
+            crate::events::emit_open_add_app();
         }),
     };
     trigger_pill::sync_toolbar(tb_cfg, cbs);

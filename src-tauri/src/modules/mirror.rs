@@ -114,6 +114,7 @@ const AKEYCODE_APP_SWITCH: u32 = 187;
 
 pub struct MirrorHandle {
     stop_flag: Arc<AtomicBool>,
+    external_stop: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
     audio_muted: Arc<AtomicBool>,
     screen_off: Arc<AtomicBool>,
@@ -145,6 +146,7 @@ impl MirrorHandle {
     }
 
     pub fn stop(&self) {
+        self.external_stop.store(true, Ordering::SeqCst);
         if self.stop_flag.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -202,6 +204,7 @@ pub async fn launch_mirror(
 
     let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<ControlMessage>(128);
     let stop_flag = Arc::new(AtomicBool::new(false));
+    let external_stop = Arc::new(AtomicBool::new(false));
     let running = Arc::new(AtomicBool::new(true));
     let audio_muted = Arc::new(AtomicBool::new(false));
     let screen_off = Arc::new(AtomicBool::new(turn_screen_off));
@@ -342,6 +345,7 @@ pub async fn launch_mirror(
     let hwnd_for_ui = hwnd_slot.clone();
     let latest_for_ui = latest_frame.clone();
     let stop_for_ui = stop_flag.clone();
+    let external_stop_for_ui = external_stop.clone();
     let running_for_ui = running.clone();
     let screen_off_for_ui = screen_off.clone();
     let ctrl_for_ui = ctrl_tx.clone();
@@ -357,6 +361,7 @@ pub async fn launch_mirror(
                 hwnd_for_ui,
                 latest_for_ui,
                 stop_for_ui,
+                external_stop_for_ui,
                 running_for_ui,
                 screen_off_for_ui,
                 ctrl_for_ui,
@@ -385,6 +390,7 @@ pub async fn launch_mirror(
 
     let handle = Arc::new(MirrorHandle {
         stop_flag,
+        external_stop,
         running,
         audio_muted,
         screen_off,
@@ -426,16 +432,17 @@ fn run_native_mirror_window(
     hwnd_slot: Arc<AtomicIsize>,
     latest_frame: Arc<Mutex<Option<DecodedVideoFrame>>>,
     stop_flag: Arc<AtomicBool>,
+    external_stop: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
     screen_off: Arc<AtomicBool>,
     ctrl_tx: mpsc::Sender<ControlMessage>,
     ready_tx: tokio::sync::oneshot::Sender<Result<(), String>>,
 ) {
-    let class_name = to_wide("NexusNativeMirrorClass");
+    let class_name = to_wide("InexLinkNativeMirrorClass");
     let title_str = if device_name.trim().is_empty() {
-        "Nexus Screen Mirror".to_string()
+        "Inex Link Screen Mirror".to_string()
     } else {
-        format!("Nexus Screen Mirror ({})", device_name.trim())
+        format!("Inex Link Screen Mirror ({})", device_name.trim())
     };
     let title = to_wide(&title_str);
     let hinstance = unsafe { GetModuleHandleW(std::ptr::null()) };
@@ -570,10 +577,13 @@ fn run_native_mirror_window(
         }
     }
 
+    let stopped_externally = external_stop.load(Ordering::SeqCst);
     hwnd_slot.store(0, Ordering::SeqCst);
     running.store(false, Ordering::SeqCst);
     stop_flag.store(true, Ordering::SeqCst);
-    crate::events::emit_scrcpy_stopped();
+    if !stopped_externally {
+        crate::events::emit_scrcpy_stopped();
+    }
 
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);

@@ -84,14 +84,14 @@ fn ensure_single_instance(is_silent: bool) -> bool {
     use windows_sys::Win32::System::Threading::CreateMutexW;
     use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
 
-    let name: Vec<u16> = "Local\\NexusDirect2DSingleInstance\0".encode_utf16().collect();
+    let name: Vec<u16> = "Local\\InexLinkDirect2DSingleInstance\0".encode_utf16().collect();
     let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     if handle.is_null() {
         return true;
     }
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         if !is_silent {
-            let cls: Vec<u16> = "NexusMainWindowD2D\0".encode_utf16().collect();
+            let cls: Vec<u16> = "InexLinkMainWindowD2D\0".encode_utf16().collect();
             let existing = unsafe { FindWindowW(cls.as_ptr(), std::ptr::null()) };
             if !existing.is_null() {
                 unsafe {
@@ -113,7 +113,7 @@ fn main() {
     extern "system" {
         fn SetCurrentProcessExplicitAppUserModelID(appID: *const u16) -> i32;
     }
-    let app_id: Vec<u16> = "com.inrwxyz.nexus\0".encode_utf16().collect();
+    let app_id: Vec<u16> = "com.inrwxyz.inexlink\0".encode_utf16().collect();
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(app_id.as_ptr());
     }

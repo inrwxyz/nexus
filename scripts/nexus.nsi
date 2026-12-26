@@ -1,17 +1,17 @@
-; Modern UI 2 NSIS installer for Nexus (Pure Rust Win32 + Direct2D/DirectWrite)
+; Modern UI 2 NSIS installer for Inex Link (Pure Rust Win32 + Direct2D/DirectWrite)
 Unicode true
 
 !include "MUI2.nsh"
 
-!define APPNAME "Nexus"
+!define APPNAME "Inex Link"
 !define APPVERSION "2.2.0"
 !define COMPANY "Inexorion"
-!define EXENAME "nexus.exe"
-!define INSTALLDIR "$LOCALAPPDATA\Nexus"
-!define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Nexus"
+!define EXENAME "inex-link.exe"
+!define INSTALLDIR "$LOCALAPPDATA\InexLink"
+!define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\InexLink"
 
 !ifndef OUTFILE
-  !define OUTFILE "C:\Users\inrwx\Downloads\Nexus-${APPVERSION}-Setup.exe"
+  !define OUTFILE "C:\Users\inrwx\Downloads\InexLink-${APPVERSION}-Setup.exe"
 !endif
 
 Name "${APPNAME} ${APPVERSION}"
@@ -50,21 +50,22 @@ BrandingText "${COMPANY} · ${APPNAME} ${APPVERSION}"
 Section "${APPNAME} (Required)" SecMain
   SectionIn RO
 
+  nsExec::Exec 'taskkill /F /T /IM inex-link.exe'
   nsExec::Exec 'taskkill /F /T /IM nexus.exe'
   nsExec::Exec 'taskkill /F /T /IM adb.exe'
   Sleep 800
-  Delete "$LOCALAPPDATA\Nexus\brightness_mode.txt"
+  Delete "$LOCALAPPDATA\InexLink\brightness_mode.txt"
 
   SetOutPath "$INSTDIR"
-  File "..\src-tauri\target\release\nexus.exe"
+  File "..\src-tauri\target\release\inex-link.exe"
   File "..\vocab.json"
   File "..\aliases.json"
 
   SetOutPath "$INSTDIR\assets"
   File /r /x "screenshots" "..\assets\*.*"
 
-  CreateDirectory "$SMPROGRAMS\Nexus"
-  CreateShortcut "$SMPROGRAMS\Nexus\Nexus.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
+  CreateDirectory "$SMPROGRAMS\Inex Link"
+  CreateShortcut "$SMPROGRAMS\Inex Link\Inex Link.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${APPNAME}"
@@ -78,26 +79,26 @@ Section "${APPNAME} (Required)" SecMain
 SectionEnd
 
 Section "Desktop Shortcut" SecDesktop
-  CreateShortcut "$DESKTOP\Nexus.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
+  CreateShortcut "$DESKTOP\Inex Link.lnk" "$INSTDIR\${EXENAME}" "" "$INSTDIR\${EXENAME}" 0
 SectionEnd
 
 Section "Uninstall"
-  nsExec::Exec 'taskkill /F /T /IM nexus.exe'
+  nsExec::Exec 'taskkill /F /T /IM inex-link.exe'
   nsExec::Exec 'taskkill /F /T /IM adb.exe'
   Sleep 800
 
-  Delete "$DESKTOP\Nexus.lnk"
-  Delete "$SMPROGRAMS\Nexus\Nexus.lnk"
-  RMDir "$SMPROGRAMS\Nexus"
+  Delete "$DESKTOP\Inex Link.lnk"
+  Delete "$SMPROGRAMS\Inex Link\Inex Link.lnk"
+  RMDir "$SMPROGRAMS\Inex Link"
   DeleteRegKey HKCU "${UNINSTKEY}"
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Nexus"
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "Nexus"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Inex Link"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "Inex Link"
 
   RMDir /r "$INSTDIR\assets"
-  Delete "$INSTDIR\nexus.exe"
+  Delete "$INSTDIR\inex-link.exe"
   Delete "$INSTDIR\vocab.json"
   Delete "$INSTDIR\aliases.json"
   Delete "$INSTDIR\uninstall.exe"
-  Delete "$LOCALAPPDATA\Nexus\brightness_mode.txt"
+  Delete "$LOCALAPPDATA\InexLink\brightness_mode.txt"
   RMDir /r "$INSTDIR"
 SectionEnd

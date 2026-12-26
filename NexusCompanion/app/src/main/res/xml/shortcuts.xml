@@ -8,6 +8,6 @@
         <intent
             android:action="android.intent.action.MAIN"
             android:targetClass="com.inex.nexuscompanion.VoiceActivity"
-            android:targetPackage="com.inex.nexuscompanion" />
+            android:targetPackage="com.inex.inexlink" />
     </shortcut>
 </shortcuts>

@@ -826,6 +826,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "inex-link"
+version = "2.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "cpal",
+ "crc32fast",
+ "nexus-mirror-engine",
+ "png",
+ "qrcode",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "strsim",
+ "tokio",
+ "ureq",
+ "uuid",
+ "windows 0.59.0",
+ "windows-core 0.59.0",
+ "windows-sys 0.59.0",
+ "winres",
+ "wmi",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1085,30 +1109,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c196769dd60fd4f363e11d948139556a344e79d451aeb2fa2fd040738ef7691"
 dependencies = [
  "jni-sys 0.3.1",
-]
-
-[[package]]
-name = "nexus"
-version = "2.2.0"
-dependencies = [
- "base64 0.22.1",
- "cpal",
- "crc32fast",
- "nexus-mirror-engine",
- "png",
- "qrcode",
- "reqwest",
- "serde",
- "serde_json",
- "strsim",
- "tokio",
- "ureq",
- "uuid",
- "windows 0.59.0",
- "windows-core 0.59.0",
- "windows-sys 0.59.0",
- "winres",
- "wmi",
 ]
 
 [[package]]

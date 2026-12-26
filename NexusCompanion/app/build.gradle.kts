@@ -28,7 +28,7 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.inex.nexuscompanion"
+        applicationId = "com.inex.inexlink"
         minSdk = 26
         targetSdk = 34
         versionCode = 12

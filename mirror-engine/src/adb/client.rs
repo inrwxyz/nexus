@@ -97,7 +97,7 @@ impl AdbClient {
             }
         }
 
-        bail!("Could not find adb executable. Please ensure Provided by Nexus is installed properly.")
+        bail!("Could not find adb executable. Please ensure Inex Link is installed properly.")
     }
 
     pub fn get_adb_path(&self) -> &Path {

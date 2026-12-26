@@ -3,7 +3,7 @@ package com.inex.nexuscompanion
 import android.content.Context
 
 class Store(ctx: Context) {
-    private val p = ctx.getSharedPreferences("nexus", Context.MODE_PRIVATE)
+    private val p = ctx.getSharedPreferences("inexlink", Context.MODE_PRIVATE)
 
     var ip: String
         get() = p.getString("ip", "") ?: ""
@@ -48,6 +48,10 @@ class Store(ctx: Context) {
     var lastWallpaperHash: String
         get() = p.getString("last_wp_hash", "") ?: ""
         set(v) { p.edit().putString("last_wp_hash", v).apply() }
+
+    var autoUpdate: Boolean
+        get() = p.getBoolean("auto_update", true)
+        set(v) { p.edit().putBoolean("auto_update", v).apply() }
 
     val isPaired: Boolean get() = token.isNotEmpty() && ip.isNotEmpty()
 

@@ -247,7 +247,7 @@ impl WirelessManager {
             }
         }
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            let p = PathBuf::from(local).join("Nexus");
+            let p = PathBuf::from(local).join("InexLink");
             let _ = fs::create_dir_all(&p).await;
             let _ = fs::write(p.join(CONFIG_FILE), &json).await;
         }

@@ -30,7 +30,7 @@ fn wallpaper_cache_path() -> Option<std::path::PathBuf> {
     let base = std::env::var("LOCALAPPDATA")
         .or_else(|_| std::env::var("APPDATA"))
         .ok()?;
-    Some(std::path::PathBuf::from(base).join("Nexus").join("phone_wallpaper.dat"))
+    Some(std::path::PathBuf::from(base).join("InexLink").join("phone_wallpaper.dat"))
 }
 
 fn get_cached_wallpaper() -> Option<String> {
@@ -201,10 +201,10 @@ fn authed(request: &str, state: &Arc<Mutex<AuraSettings>>) -> bool {
     token_matches(&s, &tok)
 }
 
-/// QR payload: nexus://pair?ip=<PC_IP>&port=41780&key=<KEY>&udp=41781
+/// QR payload: inexlink://pair?ip=<PC_IP>&port=41780&key=<KEY>&udp=41781
 fn pairing_qr_payload(ip: &str, key: &str) -> String {
     format!(
-        "nexus://pair?ip={}&port={}&key={}&udp={}",
+        "inexlink://pair?ip={}&port={}&key={}&udp={}",
         ip, HTTP_PORT, key, UDP_PORT
     )
 }
@@ -533,7 +533,7 @@ fn command(request: &str, stream: &mut TcpStream, state: &Arc<Mutex<AuraSettings
         return err(stream, 401, "Unauthorized", "Unauthorized");
     }
     if !allowed {
-        return err(stream, 403, "Forbidden", "Phone Link is disabled in Nexus settings");
+        return err(stream, 403, "Forbidden", "Phone Link is disabled in Inex Link settings");
     }
 
     let cmd = req.command.or(req.query).unwrap_or_default().trim().to_string();
@@ -790,12 +790,12 @@ mod tests {
     }
 
     #[test]
-    fn pairing_qr_matrix_uses_nexus_pair_uri() {
+    fn pairing_qr_matrix_uses_inexlink_pair_uri() {
         let key = "0123456789abcdef0123456789abcdef";
         let payload = pairing_qr_payload("192.168.1.42", key);
         assert_eq!(
             payload,
-            format!("nexus://pair?ip=192.168.1.42&port={HTTP_PORT}&key={key}&udp={UDP_PORT}")
+            format!("inexlink://pair?ip=192.168.1.42&port={HTTP_PORT}&key={key}&udp={UDP_PORT}")
         );
         let expected = qrcode::QrCode::new(payload.as_bytes()).unwrap();
         let expected_bits: Vec<bool> = expected

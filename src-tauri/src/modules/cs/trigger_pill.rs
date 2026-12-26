@@ -1,8 +1,12 @@
-// cs/trigger_pill.rs — Readable frosted acrylic edge-docking toolbar.
+// cs/trigger_pill.rs — Opaque anodized metal edge-docking toolbar (Dark & Light matching Nexus).
 // Expanded bar: 54px wide (Left/Right) or 50px tall (Top) with crisp 40px RAM ring,
-// 2-line readable network speed (value + ↑/↓ KB/s or MB/s), spacious icons, and real favicons
-// drawn cleanly without white square boxes.
-// Collapsed auto-hide pill: stays tiny (9px × 48px vertical, 48px × 9px horizontal) — never grows.
+// 2-line readable network speed, spacious icons, and real favicons.
+// Collapsed auto-hide pill: stays compact (9px × 48px vertical, 48px × 9px horizontal).
+
+#[path = "trigger_pill_apps.rs"]
+mod apps_rail;
+#[path = "trigger_pill_render.rs"]
+mod render;
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -17,7 +21,6 @@ use windows_sys::Win32::Graphics::Gdi::{
     GetDC, GetDeviceCaps, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, LOGPIXELSX, MONITORINFO,
     MONITOR_DEFAULTTONEAREST,
 };
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
@@ -32,9 +35,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOPMOST, WS_POPUP,
 };
 
-use crate::modules::home_tools::{self, NetSpeedTracker};
-use crate::ui::d2d::{D2d, TextAlign};
-use crate::ui::theme::{Rgba, Theme};
+use crate::modules::{app_icons, home_tools::{self, NetSpeedTracker}};
+use crate::settings::PinnedApp;
+use crate::ui::d2d::D2d;
 
 const WM_APP_VISIBILITY: u32 = WM_APP + 2;
 const WM_APP_REFRESH: u32 = WM_APP + 3;
@@ -53,9 +56,9 @@ const MENU_HIDE: usize = 2006;
 // Expanded toolbar dimensions: clearly readable at 1080p desktop scale
 const BAR_W: f32 = 54.0;
 const BAR_H_TOP: f32 = 50.0;
-// Collapsed auto-hide pill stays compact and fixed — never grows with toolbar size
-const PILL_THICKNESS: f32 = 9.0;
-const PILL_LENGTH: f32 = 48.0;
+// Collapsed auto-hide pill is a bare sleek 4x44 edge handle with zero outer capsule.
+const PILL_THICKNESS: f32 = 4.0;
+const PILL_LENGTH: f32 = 44.0;
 const BOOST_ANIM_SECS: f32 = 1.25;
 
 #[derive(Debug, Clone)]
@@ -66,8 +69,11 @@ pub struct ToolbarConfig {
     pub auto_hide: bool,
     pub is_light: bool,
     pub quick_links_enabled: bool,
+    pub apps_enabled: bool,
+    pub pinned_apps: Vec<PinnedApp>,
     pub shortcuts: Vec<String>,
-    pub browser: String,
+    pub quick_links_browser: String,
+    pub search_browser: String,
     pub quick_links: Vec<(String, String)>,
 }
 
@@ -80,6 +86,8 @@ impl Default for ToolbarConfig {
             auto_hide: false,
             is_light: false,
             quick_links_enabled: false,
+            apps_enabled: false,
+            pinned_apps: Vec::new(),
             shortcuts: vec![
                 "cts".to_string(),
                 "bing".to_string(),
@@ -87,7 +95,8 @@ impl Default for ToolbarConfig {
                 "shots".to_string(),
                 "notepad".to_string(),
             ],
-            browser: String::new(),
+            quick_links_browser: String::new(),
+            search_browser: String::new(),
             quick_links: Vec::new(),
         }
     }
@@ -99,12 +108,14 @@ pub struct ToolbarCallbacks {
     pub on_open_nexus: Arc<dyn Fn() + Send + Sync>,
     pub on_layout_changed: Arc<dyn Fn(String, f32, bool) + Send + Sync>,
     pub on_hide_toolbar: Arc<dyn Fn() + Send + Sync>,
+    pub on_open_add_app: Arc<dyn Fn() + Send + Sync>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum ToolbarHit {
+pub(crate) enum ToolbarHit {
     Orb,
     MusicSearch,
+    AppsLauncher,
     Shortcut(String),
     QuickLink(usize),
     SmartSearch,
@@ -112,12 +123,12 @@ enum ToolbarHit {
 }
 
 #[derive(Debug, Clone)]
-struct HitZone {
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    kind: ToolbarHit,
+pub(crate) struct HitZone {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub kind: ToolbarHit,
 }
 
 struct PillRuntime {
@@ -150,6 +161,7 @@ struct PillRuntime {
 struct ToolbarGfx {
     d2d: D2d,
     favicons: HashMap<String, ID2D1Bitmap>,
+    ui_icons: HashMap<String, ID2D1Bitmap>,
     last_w: i32,
     last_h: i32,
     last_light: bool,
@@ -205,6 +217,7 @@ pub fn set_enabled(enabled: bool, on_trigger: Arc<dyn Fn() + Send + Sync>) {
         on_open_nexus: Arc::new(crate::ui::request_show_window),
         on_layout_changed: Arc::new(|_, _, _| {}),
         on_hide_toolbar: Arc::new(|| {}),
+        on_open_add_app: Arc::new(|| {}),
     };
     sync_toolbar(cfg, cbs);
 }
@@ -243,6 +256,10 @@ pub fn sync_toolbar(cfg: ToolbarConfig, cbs: ToolbarCallbacks) {
             PostMessageW(hwnd as HWND, WM_CLOSE, 0, 0);
         }
     } else if cfg.enabled && hwnd != 0 {
+        apps_rail::sync_if_open(cfg.is_light, cfg.pinned_apps.clone());
+        if !cfg.apps_enabled {
+            apps_rail::close_if_open();
+        }
         unsafe {
             PostMessageW(hwnd as HWND, WM_APP_REFRESH, 0, 0);
         }
@@ -314,26 +331,10 @@ fn ease_out_cubic(t: f32) -> f32 {
     1.0 - c * c * c
 }
 
-unsafe fn apply_glass_style(hwnd: HWND, is_light: bool, as_pill: bool) {
-    #[repr(C)]
-    struct AccentPolicy {
-        accent_state: u32,
-        accent_flags: u32,
-        gradient_color: u32,
-        animation_id: u32,
-    }
-    #[repr(C)]
-    struct WcaData {
-        attrib: u32,
-        pv_data: *mut c_void,
-        cb_data: usize,
-    }
-    type SetWcaFn = unsafe extern "system" fn(HWND, *mut WcaData) -> i32;
-
-    let theme = if is_light { Theme::light() } else { Theme::dark() };
+unsafe fn apply_chrome_style(hwnd: HWND, is_light: bool, _as_pill: bool) {
     let dark: i32 = if is_light { 0 } else { 1 };
-    // Collapsed auto-hide pill is rounded & softer; expanded toolbar is flat flush rectangular.
-    let corner_pref: i32 = if as_pill { 2 } else { 1 };
+    // Keep sharp flat corners for both bar and edge pill so DWM adds zero rounded dark halo.
+    let corner_pref: i32 = 1;
     let border_col: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE: zero gap against monitor edge
     let _ = DwmSetWindowAttribute(
         hwnd as _,
@@ -353,25 +354,6 @@ unsafe fn apply_glass_style(hwnd: HWND, is_light: bool, as_pill: bool) {
         &border_col as *const u32 as *const _,
         std::mem::size_of::<u32>() as u32,
     );
-
-    let hmod = LoadLibraryA(c"user32.dll".as_ptr().cast());
-    if !hmod.is_null() {
-        if let Some(proc_addr) = GetProcAddress(hmod, c"SetWindowCompositionAttribute".as_ptr().cast()) {
-            let set_wca: SetWcaFn = std::mem::transmute::<_, SetWcaFn>(proc_addr);
-            let mut policy = AccentPolicy {
-                accent_state: 4, // ACCENT_ENABLE_ACRYLICBLURBEHIND
-                accent_flags: 0,
-                gradient_color: theme.swca_gradient_color(),
-                animation_id: 0,
-            };
-            let mut data = WcaData {
-                attrib: 19,
-                pv_data: &mut policy as *mut _ as *mut c_void,
-                cb_data: std::mem::size_of::<AccentPolicy>(),
-            };
-            let _ = set_wca(hwnd, &mut data);
-        }
-    }
 }
 
 fn compute_layout(cfg: &ToolbarConfig, as_pill: bool) -> (f32, f32, Vec<HitZone>) {
@@ -402,6 +384,13 @@ fn compute_layout(cfg: &ToolbarConfig, as_pill: bool) -> (f32, f32, Vec<HitZone>
         cx += 33.0;
         hz.push(HitZone { x: cx, y: 8.0, w: 32.0, h: 34.0, kind: ToolbarHit::MusicSearch });
         cx += 33.0;
+        if cfg.apps_enabled {
+            hz.push(HitZone { x: cx, y: 8.0, w: 32.0, h: 34.0, kind: ToolbarHit::AppsLauncher });
+            cx += 33.0;
+        }
+        if !extra_sc.is_empty() {
+            cx += 9.0;
+        }
         for id in &extra_sc {
             hz.push(HitZone { x: cx, y: 8.0, w: 32.0, h: 34.0, kind: ToolbarHit::Shortcut(id.clone()) });
             cx += 33.0;
@@ -428,6 +417,13 @@ fn compute_layout(cfg: &ToolbarConfig, as_pill: bool) -> (f32, f32, Vec<HitZone>
         cy += 33.0;
         hz.push(HitZone { x: 8.0, y: cy, w: 38.0, h: 32.0, kind: ToolbarHit::MusicSearch });
         cy += 33.0;
+        if cfg.apps_enabled {
+            hz.push(HitZone { x: 8.0, y: cy, w: 38.0, h: 32.0, kind: ToolbarHit::AppsLauncher });
+            cy += 33.0;
+        }
+        if !extra_sc.is_empty() {
+            cy += 9.0;
+        }
         for id in &extra_sc {
             hz.push(HitZone { x: 8.0, y: cy, w: 38.0, h: 32.0, kind: ToolbarHit::Shortcut(id.clone()) });
             cy += 33.0;
@@ -551,11 +547,21 @@ unsafe fn render_toolbar(hwnd: HWND, reposition: bool) {
     GFX.with(|cell| {
         let mut opt = cell.borrow_mut();
         if opt.is_none() {
-            if let Ok(d2d) = D2d::new(hwnd as isize, ww as u32, wh as u32) {
-                apply_glass_style(hwnd, cfg.is_light, as_pill);
+            if let Ok(d2d) = D2d::new_alpha(hwnd as isize, ww as u32, wh as u32) {
+                apply_chrome_style(hwnd, cfg.is_light, as_pill);
+                let mut ui_icons = HashMap::new();
+                for id in [
+                    "cts", "music", "apps", "bing", "calc", "shots", "snip", "notepad",
+                    "recorder", "calendar", "taskmgr", "search",
+                ] {
+                    if let Some(bmp) = app_icons::decode_embedded_icon(&d2d, id, 32) {
+                        ui_icons.insert(id.to_string(), bmp);
+                    }
+                }
                 *opt = Some(ToolbarGfx {
                     d2d,
                     favicons: HashMap::new(),
+                    ui_icons,
                     last_w: ww,
                     last_h: wh,
                     last_light: cfg.is_light,
@@ -570,7 +576,7 @@ unsafe fn render_toolbar(hwnd: HWND, reposition: bool) {
         if gfx.last_light != cfg.is_light || gfx.last_pill != as_pill {
             gfx.last_light = cfg.is_light;
             gfx.last_pill = as_pill;
-            apply_glass_style(hwnd, cfg.is_light, as_pill);
+            apply_chrome_style(hwnd, cfg.is_light, as_pill);
         }
         if gfx.last_w != ww || gfx.last_h != wh || reposition {
             SetWindowPos(hwnd, std::ptr::null_mut(), wx, wy, ww, wh, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -595,263 +601,28 @@ unsafe fn render_toolbar(hwnd: HWND, reposition: bool) {
             }
         }
 
-        let t = if cfg.is_light { Theme::light() } else { Theme::dark() };
-        let d2d = &mut gfx.d2d;
-        d2d.set_scale(s);
-        let bg = if as_pill {
-            if cfg.is_light { t.main_bg.with_alpha(0.62) } else { t.main_bg.with_alpha(0.50) }
-        } else if cfg.is_light {
-            t.main_bg.with_alpha(0.90)
-        } else {
-            t.main_bg.with_alpha(0.78)
-        };
-        d2d.begin(bg);
-
-        if as_pill {
-            let grip = t.accent.with_alpha(0.70);
-            if cfg.edge == "top" {
-                d2d.fill_rounded((lw - 28.0) * 0.5, (lh - 3.0) * 0.5, 28.0, 3.0, 1.5, grip);
-            } else {
-                d2d.fill_rounded((lw - 3.0) * 0.5, (lh - 28.0) * 0.5, 3.0, 28.0, 1.5, grip);
-            }
-            let _ = d2d.end();
-            return;
-        }
-
-        let is_top = cfg.edge == "top";
-        let fg = t.text_bright;
-        let dim = t.text_dim;
-        let accent = t.accent;
-
-        for h in &hits {
-            if hover_hit.as_ref() == Some(&h.kind) && h.kind != ToolbarHit::Orb {
-                d2d.fill_rounded(h.x, h.y, h.w, h.h, 5.0, t.ctrl_hover);
-            }
-        }
-
-        // 1. Crisp 40px RAM % Ring Orb with subtle sky-blue gradient + 60 FPS sweep/pulse Boost animation
-        if let Some(orb) = hits.first() {
-            let ocx = orb.x + orb.w * 0.5;
-            let ocy = orb.y + orb.h * 0.5;
-            let orad = 16.5;
-
-            let (disp_pct, spin_rad, ring_sw, pulse_ring) = if let Some(t0) = boost_start {
-                let prog = (t0.elapsed().as_secs_f32() / BOOST_ANIM_SECS).clamp(0.0, 1.0);
-                let ease = ease_out_cubic(prog);
-                let tgt = if boost_to > 0 { boost_to } else { ram_pct };
-                let from = boost_from as f32;
-                let p = if prog < 0.42 {
-                    from * (1.0 - (prog / 0.42) * 0.72)
-                } else {
-                    let k = ease_out_cubic((prog - 0.42) / 0.58);
-                    from * 0.28 + (tgt as f32 - from * 0.28) * k
-                };
-                let sw = 3.0 + (prog * std::f32::consts::PI).sin() * 1.4;
-                let pr = (prog * std::f32::consts::PI).sin();
-                (p.round().clamp(0.0, 100.0) as u32, ease * std::f32::consts::TAU * 2.0, sw, pr)
-            } else {
-                (ram_pct.min(100), 0.0, 3.0, 0.0)
-            };
-
-            if pulse_ring > 0.02 {
-                d2d.fill_circle(ocx, ocy, orad + 2.0, Rgba::rgb(56, 189, 248).with_alpha(pulse_ring * 0.22));
-            } else {
-                d2d.fill_circle(ocx, ocy, orad - 1.2, Rgba::rgb(14, 165, 233).with_alpha(0.09));
-            }
-            d2d.stroke_circle(ocx, ocy, orad, t.ctrl_hover, ring_sw);
-            let pct = disp_pct.min(100);
-            if pct > 0 {
-                let segs = ((pct as f32 / 100.0) * 28.0).ceil().max(1.0) as usize;
-                let total_swp = (pct as f32 / 100.0) * std::f32::consts::TAU;
-                let step = total_swp / segs as f32;
-                let base_a = -std::f32::consts::FRAC_PI_2 + spin_rad;
-                for idx in 0..segs {
-                    let f = idx as f32 / segs.max(1) as f32;
-                    let rr = (14.0 + (125.0 - 14.0) * f).round() as u8;
-                    let gg = (165.0 + (211.0 - 165.0) * f).round() as u8;
-                    let bb = (233.0 + (252.0 - 233.0) * f).round() as u8;
-                    let a0 = base_a + idx as f32 * step;
-                    let a1 = a0 + step + 0.03;
-                    d2d.stroke_arc(
-                        (ocx + a0.cos() * orad, ocy + a0.sin() * orad),
-                        (ocx + a1.cos() * orad, ocy + a1.sin() * orad),
-                        orad,
-                        orad,
-                        false,
-                        true,
-                        Rgba::rgb(rr, gg, bb),
-                        ring_sw,
-                    );
-                }
-            }
-            d2d.draw_text(&format!("{pct}%"), orb.x, orb.y, orb.w, orb.h, 11.0, fg, true, TextAlign::Center, true);
-        }
-
-        // 2. Clean 2-line readable network speed (value + ↑/↓ KB/s or MB/s)
-        let (up_v, up_u) = home_tools::format_speed_pair(up_bps, "↑");
-        let (dn_v, dn_u) = home_tools::format_speed_pair(dn_bps, "↓");
-        if is_top {
-            d2d.draw_text(&up_v, 52.0, 10.0, 40.0, 15.0, 10.5, fg, true, TextAlign::Center, true);
-            d2d.draw_text(&up_u, 52.0, 25.0, 40.0, 13.0, 8.2, dim, false, TextAlign::Center, true);
-            d2d.draw_text(&dn_v, 94.0, 10.0, 40.0, 15.0, 10.5, fg, true, TextAlign::Center, true);
-            d2d.draw_text(&dn_u, 94.0, 25.0, 40.0, 13.0, 8.2, dim, false, TextAlign::Center, true);
-            d2d.draw_line(139.0, 11.0, 139.0, lh - 11.0, t.divider, 1.0);
-        } else {
-            d2d.draw_text(&up_v, 2.0, 56.0, lw - 4.0, 14.0, 10.4, fg, true, TextAlign::Center, true);
-            d2d.draw_text(&up_u, 2.0, 70.0, lw - 4.0, 12.0, 8.0, dim, false, TextAlign::Center, true);
-            d2d.draw_text(&dn_v, 2.0, 86.0, lw - 4.0, 14.0, 10.4, fg, true, TextAlign::Center, true);
-            d2d.draw_text(&dn_u, 2.0, 100.0, lw - 4.0, 12.0, 8.0, dim, false, TextAlign::Center, true);
-            d2d.draw_line(10.0, 119.0, lw - 10.0, 119.0, t.divider, 1.0);
-        }
-
-        // 3. Pinned Circle to Search + Music Search, all Home shortcuts, crisp favicons, Smart Search, Menu
-        let mut sep_links_drawn = false;
-        let mut sep_search_drawn = false;
-        for h in &hits {
-            let cx = (h.x + h.w * 0.5).round();
-            let cy = (h.y + h.h * 0.5).round();
-            let col = if hover_hit.as_ref() == Some(&h.kind) { accent } else { fg };
-            match &h.kind {
-                ToolbarHit::MusicSearch => {
-                    // Clean modern song-finder icon: sleek beamed eighth-note + subtle spark dot
-                    let mc = if hover_hit.as_ref() == Some(&h.kind) {
-                        Rgba::rgb(248, 113, 113)
-                    } else {
-                        col
-                    };
-                    d2d.fill_circle(cx - 3.6, cy + 4.2, 2.4, mc);
-                    d2d.fill_circle(cx + 3.6, cy + 2.8, 2.4, mc);
-                    d2d.draw_line(cx - 1.5, cy + 3.8, cx - 1.5, cy - 5.2, mc, 1.55);
-                    d2d.draw_line(cx + 5.7, cy + 2.4, cx + 5.7, cy - 6.6, mc, 1.55);
-                    d2d.draw_line(cx - 1.9, cy - 5.0, cx + 6.1, cy - 6.4, mc, 2.0);
-                    d2d.fill_circle(cx - 5.6, cy - 3.4, 1.0, Rgba::rgb(56, 189, 248));
-                }
-                ToolbarHit::Shortcut(id) => draw_shortcut_glyph(d2d, id, cx, cy, col),
-                ToolbarHit::QuickLink(i) => {
-                    if !sep_links_drawn {
-                        sep_links_drawn = true;
-                        if is_top {
-                            d2d.draw_line(h.x - 5.0, 11.0, h.x - 5.0, lh - 11.0, t.divider, 1.0);
-                        } else {
-                            d2d.draw_line(10.0, h.y - 5.5, lw - 10.0, h.y - 5.5, t.divider, 1.0);
-                        }
-                    }
-                    if let Some((lbl, url)) = links.get(*i) {
-                        let dom = home_tools::extract_domain(url);
-                        if let Some(bmp) = gfx.favicons.get(&dom) {
-                            d2d.draw_bitmap(bmp, (cx - 9.0).round(), (cy - 9.0).round(), 18.0, 18.0);
-                        } else {
-                            let ch = lbl
-                                .chars()
-                                .next()
-                                .or_else(|| dom.chars().next())
-                                .unwrap_or('?')
-                                .to_ascii_uppercase()
-                                .to_string();
-                            d2d.fill_rounded(cx - 9.0, cy - 9.0, 18.0, 18.0, 3.0, t.ctrl_bg);
-                            d2d.draw_text(&ch, cx - 9.0, cy - 9.0, 18.0, 18.0, 10.2, fg, true, TextAlign::Center, true);
-                        }
-                    }
-                }
-                ToolbarHit::SmartSearch => {
-                    if !sep_search_drawn {
-                        sep_search_drawn = true;
-                        if is_top {
-                            d2d.draw_line(h.x - 5.0, 11.0, h.x - 5.0, lh - 11.0, t.divider, 1.0);
-                        } else {
-                            d2d.draw_line(10.0, h.y - 5.5, lw - 10.0, h.y - 5.5, t.divider, 1.0);
-                        }
-                    }
-                    let scol = if hover_hit.as_ref() == Some(&h.kind) {
-                        Rgba::rgb(125, 211, 252)
-                    } else {
-                        Rgba::rgb(56, 189, 248)
-                    };
-                    d2d.stroke_circle(cx - 1.5, cy - 1.5, 5.2, scol, 1.85);
-                    d2d.draw_line(cx + 2.3, cy + 2.3, cx + 6.5, cy + 6.5, scol, 2.0);
-                }
-                ToolbarHit::Menu => {
-                    for d in [-5.0, 0.0, 5.0] {
-                        d2d.fill_circle(cx + d, cy, 1.5, dim);
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        let _ = d2d.end();
+        render::paint_toolbar(
+            &mut gfx.d2d,
+            &gfx.favicons,
+            &gfx.ui_icons,
+            apps_rail::is_open(),
+            &cfg,
+            &links,
+            &hits,
+            hover_hit.as_ref(),
+            as_pill,
+            lw,
+            lh,
+            s,
+            ram_pct,
+            boost_start,
+            boost_from,
+            boost_to,
+            up_bps,
+            dn_bps,
+            BOOST_ANIM_SECS,
+        );
     });
-}
-
-fn draw_shortcut_glyph(d2d: &mut D2d, id: &str, cx: f32, cy: f32, col: Rgba) {
-    // Clean uniform 1.55px vector icons aligned to integer centers (~15px bounding box).
-    let sw = 1.55;
-    match id {
-        "cts" => {
-            let o = 6.5;
-            let l = 2.8;
-            d2d.stroke_polyline(&[(cx - o, cy - o + l), (cx - o, cy - o), (cx - o + l, cy - o)], col, sw);
-            d2d.stroke_polyline(&[(cx + o - l, cy - o), (cx + o, cy - o), (cx + o, cy - o + l)], col, sw);
-            d2d.stroke_polyline(&[(cx - o, cy + o - l), (cx - o, cy + o), (cx - o + l, cy + o)], col, sw);
-            d2d.stroke_polyline(&[(cx + o - l, cy + o), (cx + o, cy + o), (cx + o, cy + o - l)], col, sw);
-            d2d.stroke_circle(cx - 0.8, cy - 0.8, 2.7, col, sw);
-            d2d.draw_line(cx + 1.2, cy + 1.2, cx + 3.2, cy + 3.2, col, sw);
-        }
-        "bing" => {
-            d2d.draw_text("文A", cx - 13.0, cy - 9.0, 26.0, 18.0, 11.4, col, true, TextAlign::Center, true);
-        }
-        "calc" => {
-            // Minimalist crisp calculator frame + display bar + clean 2x2 dot keys
-            d2d.stroke_rounded(cx - 5.5, cy - 6.8, 11.0, 13.6, 2.0, col, sw);
-            d2d.draw_line(cx - 3.0, cy - 3.4, cx + 3.0, cy - 3.4, col, 1.8);
-            for (dx, dy) in [(-2.4, 0.8), (2.4, 0.8), (-2.4, 3.8), (2.4, 3.8)] {
-                d2d.fill_circle(cx + dx, cy + dy, 1.05, col);
-            }
-        }
-        "shots" => {
-            // Clean gallery/image icon: rounded frame + mountain ridge + sun dot
-            d2d.stroke_rounded(cx - 6.8, cy - 5.2, 13.6, 10.4, 1.8, col, sw);
-            d2d.fill_circle(cx - 3.0, cy - 1.8, 1.2, col);
-            d2d.stroke_polyline(
-                &[(cx - 5.5, cy + 3.6), (cx - 1.5, cy - 0.6), (cx + 1.8, cy + 2.4), (cx + 3.6, cy + 0.6), (cx + 5.8, cy + 3.6)],
-                col,
-                1.35,
-            );
-        }
-        "snip" => {
-            d2d.stroke_circle(cx - 3.8, cy - 3.2, 1.9, col, sw);
-            d2d.stroke_circle(cx - 3.8, cy + 3.2, 1.9, col, sw);
-            d2d.draw_line(cx - 2.0, cy - 2.0, cx + 6.0, cy + 3.8, col, sw);
-            d2d.draw_line(cx - 2.0, cy + 2.0, cx + 6.0, cy - 3.8, col, sw);
-        }
-        "notepad" => {
-            d2d.stroke_rounded(cx - 5.4, cy - 6.8, 10.8, 13.6, 1.8, col, sw);
-            d2d.draw_line(cx - 2.8, cy - 3.0, cx + 2.8, cy - 3.0, col, 1.35);
-            d2d.draw_line(cx - 2.8, cy + 0.2, cx + 2.8, cy + 0.2, col, 1.35);
-            d2d.draw_line(cx - 2.8, cy + 3.4, cx + 1.0, cy + 3.4, col, 1.35);
-        }
-        "recorder" => {
-            d2d.stroke_rounded(cx - 2.2, cy - 6.4, 4.4, 7.6, 2.2, col, sw);
-            d2d.stroke_arc((cx - 4.8, cy - 1.0), (cx + 4.8, cy - 1.0), 4.8, 4.8, false, false, col, sw);
-            d2d.draw_line(cx, cy + 3.8, cx, cy + 6.4, col, sw);
-            d2d.draw_line(cx - 2.4, cy + 6.4, cx + 2.4, cy + 6.4, col, sw);
-        }
-        "calendar" => {
-            d2d.stroke_rounded(cx - 6.2, cy - 5.2, 12.4, 11.4, 1.6, col, sw);
-            d2d.draw_line(cx - 6.2, cy - 1.8, cx + 6.2, cy - 1.8, col, 1.35);
-            d2d.draw_line(cx - 2.8, cy - 6.8, cx - 2.8, cy - 3.8, col, sw);
-            d2d.draw_line(cx + 2.8, cy - 6.8, cx + 2.8, cy - 3.8, col, sw);
-            d2d.fill_circle(cx - 2.2, cy + 1.8, 1.05, col);
-            d2d.fill_circle(cx + 2.2, cy + 1.8, 1.05, col);
-        }
-        _ => {
-            d2d.stroke_polyline(
-                &[(cx - 6.4, cy), (cx - 3.0, cy), (cx - 1.2, cy - 5.2), (cx + 1.2, cy + 5.0), (cx + 3.0, cy), (cx + 6.4, cy)],
-                col,
-                1.6,
-            );
-        }
-    }
 }
 
 fn sync_timers(hwnd: HWND) {
@@ -909,7 +680,7 @@ unsafe fn show_dock_menu(hwnd: HWND) {
     AppendMenuW(menu, MF_STRING | if edge == "right" { MF_CHECKED } else { MF_UNCHECKED }, MENU_RIGHT, wide("Dock to Right").as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(menu, MF_STRING | if auto_hide { MF_CHECKED } else { MF_UNCHECKED }, MENU_AUTOHIDE, wide("Auto-hide pill").as_ptr());
-    AppendMenuW(menu, MF_STRING, MENU_OPEN_NEXUS, wide("Open Nexus").as_ptr());
+    AppendMenuW(menu, MF_STRING, MENU_OPEN_NEXUS, wide("Open Inex Link").as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_HIDE, wide("Hide Toolbar").as_ptr());
 
     let mut pt = POINT { x: 0, y: 0 };
@@ -978,7 +749,7 @@ fn spawn_pill_thread() {
             windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
         )
         .is_ok();
-        let class_name: Vec<u16> = "NexusEdgeToolbarV22Glass4\0".encode_utf16().collect();
+        let class_name: Vec<u16> = "InexLinkEdgeToolbarV1\0".encode_utf16().collect();
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW,
@@ -1066,6 +837,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 render_toolbar(hwnd, true);
                 ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             } else {
+                apps_rail::close_if_open();
                 ShowWindow(hwnd, SW_HIDE);
             }
             sync_timers(hwnd);
@@ -1213,6 +985,33 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 Some(ToolbarHit::MusicSearch) => {
                     crate::modules::circle_search::trigger_music_search();
                 }
+                Some(ToolbarHit::AppsLauncher) => {
+                    let mut rc: RECT = std::mem::zeroed();
+                    if GetWindowRect(hwnd, &mut rc) != 0 {
+                        let (edge, scale, is_light, items, btn_rect, on_add) = {
+                            let rt = runtime().lock().unwrap();
+                            let br = rt
+                                .hits
+                                .iter()
+                                .find(|h| h.kind == ToolbarHit::AppsLauncher)
+                                .map(|h| (h.x.round() as i32, h.y.round() as i32, h.w.round() as i32, h.h.round() as i32));
+                            let cb = rt.cbs.as_ref().map(|c| c.on_open_add_app.clone()).unwrap_or_else(|| Arc::new(|| {}));
+                            (rt.cfg.edge.clone(), rt.scale, rt.cfg.is_light, rt.cfg.pinned_apps.clone(), br, cb)
+                        };
+                        let (ax, ay, aw, ah) = if let Some((bx, by, bw, bh)) = btn_rect {
+                            (rc.left + bx, rc.top + by, bw, bh)
+                        } else {
+                            (rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top)
+                        };
+                        let bar_rect = (rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top);
+                        let hwnd_i = hwnd as isize;
+                        let on_closed: Arc<dyn Fn() + Send + Sync> = Arc::new(move || unsafe {
+                            let _ = PostMessageW(hwnd_i as HWND, WM_APP_REFRESH, 0, 0);
+                        });
+                        apps_rail::toggle(&edge, bar_rect, ax, ay, aw, ah, scale, is_light, items, on_add, on_closed);
+                        render_toolbar(hwnd, false);
+                    }
+                }
                 Some(ToolbarHit::Shortcut(id)) => {
                     if id == "cts" {
                         if let Some(c) = cbs {
@@ -1220,7 +1019,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                             thread::spawn(move || f());
                         }
                     } else if id == "bing" {
-                        let br = runtime().lock().unwrap().cfg.browser.clone();
+                        let br = runtime().lock().unwrap().cfg.quick_links_browser.clone();
                         home_tools::open_quick_link_in("https://www.bing.com/translator", &br);
                     } else {
                         home_tools::launch_shortcut(&id);
@@ -1228,7 +1027,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 }
                 Some(ToolbarHit::QuickLink(i)) => {
                     if let Some((_, url)) = cfg_links.get(i) {
-                        let br = runtime().lock().unwrap().cfg.browser.clone();
+                        let br = runtime().lock().unwrap().cfg.quick_links_browser.clone();
                         home_tools::open_quick_link_in(url, &br);
                     }
                 }
@@ -1242,7 +1041,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                                 .iter()
                                 .find(|h| h.kind == ToolbarHit::SmartSearch)
                                 .map(|h| (h.x.round() as i32, h.y.round() as i32, h.w.round() as i32, h.h.round() as i32));
-                            (rt.cfg.edge.clone(), rt.scale, rt.cfg.is_light, rt.cfg.browser.clone(), br)
+                            (rt.cfg.edge.clone(), rt.scale, rt.cfg.is_light, rt.cfg.search_browser.clone(), br)
                         };
                         let (ax, ay, aw, ah) = if let Some((bx, by, bw, bh)) = btn_rect {
                             (rc.left + bx, rc.top + by, bw, bh)
@@ -1251,8 +1050,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         };
                         let _ = AllowSetForegroundWindow(ASFW_ANY);
                         let on_pick: Arc<dyn Fn(String) + Send + Sync> = Arc::new(|new_b| {
-                            runtime().lock().unwrap().cfg.browser = new_b.clone();
-                            crate::modules::circle_search::save_home_browser(new_b);
+                            runtime().lock().unwrap().cfg.search_browser = new_b.clone();
+                            crate::modules::circle_search::save_search_browser(new_b);
                         });
                         super::smart_popup::toggle(&edge, ax, ay, aw, ah, scale, is_light, &browser, on_pick);
                     }
@@ -1328,7 +1127,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                             let ch = rt.hover_hit.is_some();
                             rt.hover_hit = None;
                             rt.leave_ticks = rt.leave_ticks.saturating_add(1);
-                            let col = rt.cfg.auto_hide && rt.expanded && !rt.mouse_down && !super::smart_popup::is_open() && rt.leave_ticks >= 4;
+                            let col = rt.cfg.auto_hide && rt.expanded && !rt.mouse_down && !super::smart_popup::is_open() && !apps_rail::is_open() && rt.leave_ticks >= 4;
                             if col {
                                 rt.expanded = false;
                                 rt.slide_target = 0.0;
@@ -1350,6 +1149,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_CLOSE => {
             super::smart_popup::close_if_open();
+            apps_rail::close_if_open();
             KillTimer(hwnd, TIMER_NET);
             KillTimer(hwnd, TIMER_HOVER);
             KillTimer(hwnd, TIMER_SPIN);
@@ -1381,14 +1181,21 @@ mod tests {
     }
 
     #[test]
-    fn toolbar_is_54px_readable_while_collapsed_pill_stays_9x48() {
+    fn toolbar_is_54px_readable_while_collapsed_pill_stays_4x44() {
         let cfg = ToolbarConfig::default();
         let (bw, bh, _) = compute_layout(&cfg, false);
         assert_eq!(bw, 54.0);
         assert!(bh > 350.0 && bh < 460.0, "expected readable height for pinned cts+music+shortcuts+search, got {bh}");
 
         let (pw, ph, _) = compute_layout(&cfg, true);
-        assert_eq!(pw, 9.0);
-        assert_eq!(ph, 48.0);
+        assert_eq!(pw, 4.0);
+        assert_eq!(ph, 44.0);
+
+        let mut cfg_apps = cfg;
+        cfg_apps.apps_enabled = true;
+        let (aw, ah, hits) = compute_layout(&cfg_apps, false);
+        assert_eq!(aw, 54.0);
+        assert!(ah > bh);
+        assert!(hits.iter().any(|h| h.kind == ToolbarHit::AppsLauncher));
     }
 }

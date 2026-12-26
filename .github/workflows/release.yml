@@ -1,4 +1,4 @@
-name: 'Release Nexus'
+name: 'Release Inex Link'
 
 on:
   workflow_dispatch:
@@ -41,7 +41,7 @@ jobs:
             & .\gradlew.bat assembleRelease "-Dorg.gradle.java.home=$env:JAVA_HOME"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             Pop-Location
-            Copy-Item -Force "NexusCompanion\app\build\outputs\apk\release\app-release.apk" "NexusCompanion.apk"
+            Copy-Item -Force "NexusCompanion\app\build\outputs\apk\release\app-release.apk" "InexLinkCompanion.apk"
           } finally {
             if (Test-Path $ksFile) { Remove-Item -Force $ksFile }
           }
@@ -81,9 +81,9 @@ jobs:
             $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
           }
           $ver = '${{ github.ref_name }}'.TrimStart('v')
-          if (-not $ver) { $ver = '2.1.1' }
+          if (-not $ver) { $ver = '2.2.0' }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $outExe = Join-Path $PWD "dist\Nexus-$ver-Setup.exe"
+          $outExe = Join-Path $PWD "dist\InexLink-$ver-Setup.exe"
           & $makensis "/DOUTFILE=$outExe" "scripts\nexus.nsi"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -95,23 +95,21 @@ jobs:
         run: |
           $tag = '${{ github.ref_name }}'
           $ver = $tag.TrimStart('v')
-          $setup = "dist\Nexus-$ver-Setup.exe"
+          $setup = "dist\InexLink-$ver-Setup.exe"
           $notes = @'
-          ## Nexus __TAG__
+          ## Inex Link __TAG__
 
           ### Downloads
-          - **Windows Installer:** `Nexus-__VER__-Setup.exe` (native Win32 + Direct2D/DirectComposition, no WebView2 required)
-          - **Android Companion App:** `NexusCompanion.apk`
+          - **Windows Installer:** `InexLink-__VER__-Setup.exe` (native Win32 + Direct2D/DirectComposition, no WebView2 required)
+          - **Android Companion App:** `InexLinkCompanion.apk`
 
           ### Changes
-          - Migrated the desktop UI renderer from `ID2D1HwndRenderTarget` to D3D11 + DXGI composition swap chain + DirectComposition (`ID2D1DeviceContext`) with WARP fallback and premultiplied transparency.
-          - Added Windows acrylic backdrop blur (`SetWindowCompositionAttribute` with `ACCENT_ENABLE_ACRYLICBLURBEHIND`) while keeping sharp 90-degree window corners (`DWMWCP_DONOTROUND`) and `WS_EX_NOREDIRECTIONBITMAP`.
-          - Updated `Dark` and `Light` themes to monochrome frosted palettes with higher Light-mode surface opacity and darker text colors for readability over dark wallpapers.
-          - Increased window size to `940x760` default (`900x720` minimum) and reduced top bar height to `36px` so rows fit without scrolling.
-          - Replaced top bar icons with vector strokes and hover tooltips, centered the `Nexus · <Tab>` label, and moved `Commands` between `System` and `About`.
-          - Simplified setting rows by removing redundant subtitles (keeping `Commands` examples, `Screen Mirror` status text, and `Reset App` confirmation prompt) and cleaned up the bottom status bar.
-          - Added unit tests for theme palettes/contrast and tab order in `src-tauri/src/ui/theme.rs` and `src-tauri/src/ui/state.rs`.
-          - *Notice:* Voice speech-to-text uses Google's unofficial Chromium v2 speech endpoint (see README for privacy notice).
+          - Rebranded **Nexus → Inex Link** across PC (`inex-link`), Android (`com.inex.inexlink`), installer (`InexLink-__VER__-Setup.exe`), updater (`inrwxyz/inex-link`), and Titanium Link Capsules icon set.
+          - Added opaque anodized metal `Dark`, `Light`, and `System` themes and modularized `ui/render/`, `ui/window/`, and `modules/cs/trigger_pill_*.rs`.
+          - Reorganized the `Home` dashboard with uniform buttons (`Clean`/`Checkup`, `+ Add` actions), 4-column `Shortcuts` and `Apps & Folders` grids (up to 12 pinned apps/folders with real Shell icons), and front-placed toggles for `Apps & Folders` and `Quick Links` (hiding controls and lists when off, with browser picker after `+ Add link`).
+          - Upgraded the Edge Toolbar with true-color PNG icons, `18px` rounded open corners, rounded `Auto-hide` edge strip, single-layer Smart Search flyout, and the `54px` `Apps` Slim Rail flyout (`16px` corners, centered on the toolbar for 5+ apps, dismisses on outside click/right-click/`Esc`).
+          - Fixed Screen Mirror single-window Start/Stop lifecycle, collapsed duplicate wireless ADB endpoints, enlarged pairing QR codes to pixel-snapped `188x188 px` modules, and added the Android SHA-256-verified `AppUpdater`.
+          - *Notice:* Voice speech-to-text uses Google's unofficial Chromium v2 speech endpoint, and Windows built-in OCR works best on light backgrounds (see README for details).
           '@
           $notes = $notes.Replace('__TAG__', $tag).Replace('__VER__', $ver)
-          gh release create $tag $setup NexusCompanion.apk --title "Nexus $tag" --notes $notes
+          gh release create $tag $setup InexLinkCompanion.apk --title "Inex Link $tag" --notes $notes

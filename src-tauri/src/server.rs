@@ -40,7 +40,7 @@ pub fn start_server(settings_state: Arc<Mutex<AuraSettings>>) {
         let listener = loop {
             match TcpListener::bind("0.0.0.0:41780") {
                 Ok(sock) => {
-                    println!("✅ Nexus Server listening on 0.0.0.0:41780");
+                    println!("✅ Inex Link Server listening on 0.0.0.0:41780");
                     break sock;
                 }
                 Err(_e) => {

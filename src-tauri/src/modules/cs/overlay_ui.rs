@@ -700,8 +700,8 @@ unsafe fn run_overlay_thread(
     translate_mode: String,
     on_closed: Arc<dyn Fn() + Send + Sync>,
 ) {
-    let class_name: Vec<u16> = "NexusCsOverlayD2D\0".encode_utf16().collect();
-    let title: Vec<u16> = "Nexus Circle to Search\0".encode_utf16().collect();
+    let class_name: Vec<u16> = "InexLinkCsOverlayD2D\0".encode_utf16().collect();
+    let title: Vec<u16> = "Inex Link Circle to Search\0".encode_utf16().collect();
     let hinst = GetModuleHandleW(std::ptr::null());
 
     let wc = WNDCLASSEXW {

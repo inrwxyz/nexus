@@ -225,7 +225,7 @@ class Net {
     suspend fun pair(host: String, port: Int, key: String, device: String): PairResult {
         val body = JSONObject().put("key", key).put("device", device).toString()
         val r = http(host, port, "POST", "/api/companion/pair", body, null)
-            ?: return PairResult(null, "Can't reach the PC. Check that it is on the same Wi-Fi and Nexus is running.")
+            ?: return PairResult(null, "Can't reach the PC. Check that it is on the same Wi-Fi and Inex Link is running.")
         val j = r.json
         if (r.code == 200 && j != null && j.optString("status") == "ok" && j.optString("token").isNotEmpty()) {
             val pc = j.optString("pc_name").takeIf { it.isNotEmpty() } ?: "Windows PC"

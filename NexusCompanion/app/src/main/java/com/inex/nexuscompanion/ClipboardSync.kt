@@ -226,7 +226,7 @@ object ClipboardSyncHelper {
  * Hidden cleanly when the phone is unpaired.
  */
 object CompanionNotification {
-    private const val CHANNEL_ID = "nexus_connection"
+    private const val CHANNEL_ID = "inexlink_connection"
     const val NOTIF_ID = 4107
 
     fun ensureChannel(ctx: Context) {
@@ -237,7 +237,7 @@ object CompanionNotification {
             "PC Connection",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Shows whether Nexus Companion is connected to your PC"
+            description = "Shows whether Inex Link is connected to your PC"
             setShowBadge(false)
         }
         nm.createNotificationChannel(ch)
@@ -258,7 +258,7 @@ object CompanionNotification {
         val statusText = if (online) "Connected to $pc" else "Disconnected · $pc"
         return NotificationCompat.Builder(ctx, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_nexus_logo)
-            .setContentTitle("Nexus Companion")
+            .setContentTitle("Inex Link")
             .setContentText(statusText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

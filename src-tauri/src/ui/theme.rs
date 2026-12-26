@@ -1,4 +1,4 @@
-//! Borderless Matte Native theme system with 3 modes: Dark, Light, and Windows Default (System).
+//! Opaque 2-layer anodized metal theme system (Dark: Balanced Metal + Recessed Wells, Light: Silver Metal + Soft Tint).
 
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
@@ -95,14 +95,27 @@ impl Rgba {
 pub struct Theme {
     pub mode_name: &'static str,
     pub is_light: bool,
+    // Layer 1: Base anodized metal shell (window/sidebar/popup canvas only)
+    pub shell_a: Rgba,
+    pub shell_b: Rgba,
+    pub shell_c: Rgba,
+    pub shell_top_tint: Rgba,
+    pub shell_top_stop: f32,
+    pub shell_glow: Rgba,
     pub top_bg: Rgba,
     pub bot_bg: Rgba,
+    pub chrome_divider: Rgba,
+    pub tab_hover: Rgba,
+    pub tab_active: Rgba,
+    // Layer 2: Flat separate option panels & controls
     pub main_bg: Rgba,
     pub surface_bg: Rgba,
     pub card_border: Rgba,
     pub divider: Rgba,
     pub outer_border: Rgba,
     pub accent_tint: Rgba,
+    pub modal_bg: Rgba,
+    pub toast_bg: Rgba,
     pub accent: Rgba,
     pub sub: Rgba,
     pub ok: Rgba,
@@ -115,6 +128,16 @@ pub struct Theme {
     pub ctrl_bg: Rgba,
     pub ctrl_hover: Rgba,
     pub ctrl_active: Rgba,
+    pub ctrl_border: Rgba,
+    pub seg_bg: Rgba,
+    pub solid_btn_bg: Rgba,
+    pub solid_btn_fg: Rgba,
+    pub sw_off: Rgba,
+    pub sw_knob_off: Rgba,
+    pub sw_knob_on: Rgba,
+    pub ring_track: Rgba,
+    pub ring_s1: Rgba,
+    pub ring_s2: Rgba,
     pub thumb: Rgba,
     pub focus_line: Rgba,
 }
@@ -128,61 +151,105 @@ impl Theme {
         Self::light_with_name("Light")
     }
 
+    /// Locked-in Dark: Balanced Metal shell + flat Recessed Wells option panels.
     fn dark_with_name(mode_name: &'static str) -> Self {
         Self {
             mode_name,
             is_light: false,
-            top_bg: Rgba::rgba(255, 255, 255, 6),
-            bot_bg: Rgba::rgba(0, 0, 0, 36),
-            main_bg: Rgba::rgba(32, 36, 38, 143),
-            surface_bg: Rgba::rgba(255, 255, 255, 11),
-            card_border: Rgba::rgba(0, 0, 0, 51),
-            divider: Rgba::rgba(255, 255, 255, 18),
-            outer_border: Rgba::rgba(255, 255, 255, 26),
-            accent_tint: Rgba::rgb(32, 36, 38),
+            shell_a: Rgba::rgb(0x16, 0x17, 0x1D),
+            shell_b: Rgba::rgb(0x07, 0x08, 0x0B),
+            shell_c: Rgba::rgb(0x10, 0x11, 0x17),
+            shell_top_tint: Rgba::rgba(255, 255, 255, 8),
+            shell_top_stop: 0.26,
+            shell_glow: Rgba::rgba(255, 255, 255, 17),
+            top_bg: Rgba::rgba(8, 9, 12, 92),
+            bot_bg: Rgba::rgba(6, 7, 10, 128),
+            chrome_divider: Rgba::rgba(255, 255, 255, 17),
+            tab_hover: Rgba::rgba(255, 255, 255, 20),
+            tab_active: Rgba::rgba(255, 255, 255, 28),
+            main_bg: Rgba::rgb(0x0B, 0x0C, 0x10),
+            surface_bg: Rgba::rgb(0x0D, 0x0E, 0x12),
+            card_border: Rgba::rgba(255, 255, 255, 22),
+            divider: Rgba::rgba(255, 255, 255, 14),
+            outer_border: Rgba::rgba(255, 255, 255, 33),
+            accent_tint: Rgba::rgb(0x12, 0x14, 0x1A),
+            modal_bg: Rgba::rgb(0x12, 0x14, 0x1A),
+            toast_bg: Rgba::rgba(18, 20, 26, 245),
             accent: Rgba::rgb(0xF5, 0xF5, 0xF7),
-            sub: Rgba::rgb(0xD0, 0xD3, 0xD5),
-            ok: Rgba::rgb(0xD0, 0xD3, 0xD5),
+            sub: Rgba::rgb(0xD4, 0xD7, 0xDC),
+            ok: Rgba::rgb(0xD4, 0xD7, 0xDC),
             danger: Rgba::rgb(0xE0, 0x6C, 0x75),
             text_bright: Rgba::rgb(0xF5, 0xF5, 0xF7),
-            text_muted: Rgba::rgb(0xD0, 0xD3, 0xD5),
-            text_dim: Rgba::rgb(0xAE, 0xB4, 0xB7),
-            row_hover: Rgba::rgba(255, 255, 255, 13),
-            row_active: Rgba::rgba(255, 255, 255, 19),
-            ctrl_bg: Rgba::rgba(255, 255, 255, 18),
-            ctrl_hover: Rgba::rgba(255, 255, 255, 28),
-            ctrl_active: Rgba::rgba(255, 255, 255, 34),
-            thumb: Rgba::rgba(255, 255, 255, 42),
-            focus_line: Rgba::rgba(255, 255, 255, 72),
+            text_muted: Rgba::rgb(0xD4, 0xD7, 0xDC),
+            text_dim: Rgba::rgb(0x9A, 0xA0, 0xA8),
+            row_hover: Rgba::rgb(0x14, 0x16, 0x1C),
+            row_active: Rgba::rgb(0x12, 0x14, 0x1A),
+            ctrl_bg: Rgba::rgb(0x1A, 0x1C, 0x23),
+            ctrl_hover: Rgba::rgb(0x24, 0x27, 0x30),
+            ctrl_active: Rgba::rgb(0x2C, 0x30, 0x3B),
+            ctrl_border: Rgba::rgba(255, 255, 255, 18),
+            seg_bg: Rgba::rgb(0x08, 0x09, 0x0C),
+            solid_btn_bg: Rgba::rgb(0xF5, 0xF5, 0xF7),
+            solid_btn_fg: Rgba::rgb(0x11, 0x13, 0x16),
+            sw_off: Rgba::rgba(255, 255, 255, 28),
+            sw_knob_off: Rgba::rgb(0x9A, 0xA0, 0xA8),
+            sw_knob_on: Rgba::rgb(0xF5, 0xF5, 0xF7),
+            ring_track: Rgba::rgba(255, 255, 255, 31),
+            ring_s1: Rgba::rgb(14, 165, 233),
+            ring_s2: Rgba::rgb(125, 211, 252),
+            thumb: Rgba::rgba(255, 255, 255, 46),
+            focus_line: Rgba::rgba(255, 255, 255, 76),
         }
     }
 
+    /// Locked-in Light: Silver Metal shell + flat Soft Tint translucent option panels.
     fn light_with_name(mode_name: &'static str) -> Self {
         Self {
             mode_name,
             is_light: true,
-            top_bg: Rgba::rgba(255, 255, 255, 72),
-            bot_bg: Rgba::rgba(255, 255, 255, 84),
-            main_bg: Rgba::rgba(243, 246, 248, 214),
-            surface_bg: Rgba::rgba(255, 255, 255, 178),
+            shell_a: Rgba::rgb(0xF2, 0xF4, 0xF8),
+            shell_b: Rgba::rgb(0xDC, 0xE1, 0xE8),
+            shell_c: Rgba::rgb(0xEA, 0xED, 0xF2),
+            shell_top_tint: Rgba::rgba(255, 255, 255, 112),
+            shell_top_stop: 0.28,
+            shell_glow: Rgba::rgba(255, 255, 255, 224),
+            top_bg: Rgba::rgba(255, 255, 255, 112),
+            bot_bg: Rgba::rgba(214, 220, 230, 122),
+            chrome_divider: Rgba::rgba(0, 0, 0, 23),
+            tab_hover: Rgba::rgba(0, 0, 0, 17),
+            tab_active: Rgba::rgba(0, 0, 0, 27),
+            main_bg: Rgba::rgb(0xE8, 0xEC, 0xF2),
+            surface_bg: Rgba::rgba(255, 255, 255, 174),
             card_border: Rgba::rgba(0, 0, 0, 26),
-            divider: Rgba::rgba(0, 0, 0, 22),
-            outer_border: Rgba::rgba(0, 0, 0, 38),
-            accent_tint: Rgba::rgb(243, 246, 248),
+            divider: Rgba::rgba(0, 0, 0, 19),
+            outer_border: Rgba::rgba(0, 0, 0, 43),
+            accent_tint: Rgba::rgb(0xF3, 0xF5, 0xF8),
+            modal_bg: Rgba::rgb(0xFA, 0xFB, 0xFD),
+            toast_bg: Rgba::rgba(252, 253, 255, 248),
             accent: Rgba::rgb(0x11, 0x13, 0x16),
             sub: Rgba::rgb(0x2D, 0x31, 0x36),
             ok: Rgba::rgb(0x2D, 0x31, 0x36),
             danger: Rgba::rgb(0xB9, 0x1C, 0x1C),
             text_bright: Rgba::rgb(0x11, 0x13, 0x16),
             text_muted: Rgba::rgb(0x2D, 0x31, 0x36),
-            text_dim: Rgba::rgb(0x43, 0x48, 0x4F),
-            row_hover: Rgba::rgba(255, 255, 255, 130),
-            row_active: Rgba::rgba(255, 255, 255, 185),
-            ctrl_bg: Rgba::rgba(0, 0, 0, 20),
-            ctrl_hover: Rgba::rgba(0, 0, 0, 34),
-            ctrl_active: Rgba::rgba(255, 255, 255, 240),
-            thumb: Rgba::rgba(0, 0, 0, 62),
-            focus_line: Rgba::rgba(0, 0, 0, 92),
+            text_dim: Rgba::rgb(0x52, 0x58, 0x61),
+            row_hover: Rgba::rgba(255, 255, 255, 214),
+            row_active: Rgba::rgba(255, 255, 255, 199),
+            ctrl_bg: Rgba::rgba(0, 0, 0, 17),
+            ctrl_hover: Rgba::rgba(0, 0, 0, 28),
+            ctrl_active: Rgba::rgba(255, 255, 255, 245),
+            ctrl_border: Rgba::rgba(0, 0, 0, 20),
+            seg_bg: Rgba::rgba(0, 0, 0, 14),
+            solid_btn_bg: Rgba::rgb(0x14, 0x16, 0x1B),
+            solid_btn_fg: Rgba::rgb(0xF5, 0xF5, 0xF7),
+            sw_off: Rgba::rgba(0, 0, 0, 38),
+            sw_knob_off: Rgba::rgb(0xFF, 0xFF, 0xFF),
+            sw_knob_on: Rgba::rgb(0xF5, 0xF5, 0xF7),
+            ring_track: Rgba::rgba(0, 0, 0, 28),
+            ring_s1: Rgba::rgb(2, 132, 199),
+            ring_s2: Rgba::rgb(14, 165, 233),
+            thumb: Rgba::rgba(0, 0, 0, 56),
+            focus_line: Rgba::rgba(0, 0, 0, 87),
         }
     }
 
@@ -200,19 +267,11 @@ impl Theme {
         }
     }
 
-    /// ABGR tint color with alpha=1 so SWCA provides pure frosted blur behind D2D tint.
-    pub fn swca_gradient_color(&self) -> u32 {
-        (self.accent_tint.r as u32)
-            | ((self.accent_tint.g as u32) << 8)
-            | ((self.accent_tint.b as u32) << 16)
-            | (1 << 24)
-    }
-
     pub fn sw_on_track(&self) -> Rgba {
         if self.is_light {
-            Rgba::rgba(0, 0, 0, 74)
+            Rgba::rgb(0x1A, 0x1D, 0x24)
         } else {
-            Rgba::rgba(255, 255, 255, 66)
+            Rgba::rgba(255, 255, 255, 72)
         }
     }
 
@@ -221,15 +280,15 @@ impl Theme {
     }
 
     pub fn btn_accent_hover(&self) -> Rgba {
-        self.accent.with_alpha(if self.is_light { 0.18 } else { 0.22 })
+        self.accent.with_alpha(if self.is_light { 0.17 } else { 0.22 })
     }
 
     pub fn btn_danger_bg(&self) -> Rgba {
-        self.danger.with_alpha(if self.is_light { 0.12 } else { 0.16 })
+        self.danger.with_alpha(if self.is_light { 0.09 } else { 0.15 })
     }
 
     pub fn btn_danger_hover(&self) -> Rgba {
-        self.danger.with_alpha(if self.is_light { 0.20 } else { 0.26 })
+        self.danger.with_alpha(if self.is_light { 0.16 } else { 0.24 })
     }
 }
 
@@ -288,15 +347,19 @@ mod tests {
     }
 
     #[test]
-    fn builds_pure_mono_mica_dark_and_light_palettes() {
+    fn builds_opaque_anodized_metal_dark_and_light_palettes() {
         let d = Theme::dark();
-        assert_eq!(d.main_bg, Rgba::rgba(32, 36, 38, 143));
+        assert_eq!(d.shell_a, Rgba::rgb(0x16, 0x17, 0x1D));
+        assert_eq!(d.shell_b, Rgba::rgb(0x07, 0x08, 0x0B));
+        assert_eq!(d.surface_bg, Rgba::rgb(0x0D, 0x0E, 0x12));
+        assert_eq!(d.main_bg.a, 255);
         assert_eq!(d.accent, Rgba::rgb(0xF5, 0xF5, 0xF7));
-        assert_eq!(d.swca_gradient_color(), 0x0126_2420);
 
         let l = Theme::light();
-        assert_eq!(l.main_bg, Rgba::rgba(243, 246, 248, 214));
+        assert_eq!(l.shell_a, Rgba::rgb(0xF2, 0xF4, 0xF8));
+        assert_eq!(l.shell_b, Rgba::rgb(0xDC, 0xE1, 0xE8));
+        assert_eq!(l.surface_bg, Rgba::rgba(255, 255, 255, 174));
+        assert_eq!(l.main_bg.a, 255);
         assert_eq!(l.accent, Rgba::rgb(0x11, 0x13, 0x16));
-        assert_eq!(l.swca_gradient_color(), 0x01F8_F6F3);
     }
 }

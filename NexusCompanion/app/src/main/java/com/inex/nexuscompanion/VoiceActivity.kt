@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
  *
  * Where the text comes from (first one found wins):
  *  - intent extra "query" / "command" / android.intent.extra.TEXT   (Tasker, shortcuts, Share)
- *  - deep link  nexus://cmd?q=close%20chrome
+ *  - deep link  inexlink://cmd?q=close%20chrome
  *  - nothing given -> opens the system speech prompt and uses what you say
  */
 class VoiceActivity : ComponentActivity() {
@@ -31,7 +31,7 @@ class VoiceActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         store = Store(this)
         if (!store.isPaired) {
-            Toast.makeText(this, "Open Nexus and scan the PC QR first", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Open Inex Link and scan the PC QR first", Toast.LENGTH_LONG).show()
             startActivity(Intent(this, MainActivity::class.java))
             finish()
             return
@@ -72,7 +72,7 @@ class VoiceActivity : ComponentActivity() {
                 Reply.Done -> "Done: $q"
                 Reply.Failed -> "Failed: $q"
                 Reply.Offline -> "PC offline"
-                Reply.Unauthorized -> "Unpaired. Open Nexus and scan the QR again"
+                Reply.Unauthorized -> "Unpaired. Open Inex Link and scan the QR again"
             }
             Toast.makeText(app, msg, Toast.LENGTH_SHORT).show()
             net.clear()

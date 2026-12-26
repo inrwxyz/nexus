@@ -35,6 +35,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,6 +51,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.inex.nexuscompanion.AppUpdater
 import com.inex.nexuscompanion.BadgeKind
 import com.inex.nexuscompanion.ClipboardAccessibilityService
 import com.inex.nexuscompanion.ClipboardSyncHelper
@@ -91,6 +93,13 @@ fun SettingsScreen(
     var bgEnabled by remember { mutableStateOf(ClipboardAccessibilityService.isEnabled(ctx)) }
     var shareWp by remember { mutableStateOf(store.shareWallpaper) }
     var wpPermOk by remember { mutableStateOf(WallpaperSyncHelper.hasPermission(ctx)) }
+    var autoUpdate by remember { mutableStateOf(store.autoUpdate) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var downloadingUpdate by remember { mutableStateOf(false) }
+    var downloadPct by remember { mutableIntStateOf(0) }
+    var updateNote by remember { mutableStateOf<String?>(null) }
+    val latestUpdate by AppUpdater.latestState.collectAsState()
+    val appVer = remember { AppUpdater.currentVersion(ctx) }
 
     val wpPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -411,6 +420,122 @@ fun SettingsScreen(
                         ) {
                             Text("Grant Access", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = nx.onp)
                         }
+                    }
+                }
+            }
+
+            // Card 6: App Updates (GitHub Releases)
+            Column(
+                Modifier.settingsCard(nx),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    GradientBadge(BadgeKind.Update, size = 36.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("App Updates", fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = nx.tx)
+                        val info = latestUpdate
+                        val statusText = when {
+                            downloadingUpdate -> "Downloading update… $downloadPct%"
+                            checkingUpdate -> "Checking GitHub Releases…"
+                            updateNote != null -> updateNote!!
+                            info?.available == true -> "Update available · v${info.latestVersion}"
+                            info != null && info.error == null -> "Up to date · v$appVer"
+                            else -> "Auto-check on launch · v$appVer"
+                        }
+                        val statusColor = when {
+                            info?.available == true && updateNote == null -> nx.greenDot
+                            updateNote?.startsWith("Update check failed") == true || updateNote?.startsWith("Update failed") == true -> nx.danger
+                            else -> nx.tx2
+                        }
+                        Text(statusText, fontSize = 12.sp, color = statusColor)
+                    }
+                    NexusSwitch(
+                        checked = autoUpdate,
+                        onCheckedChange = { on ->
+                            autoUpdate = on
+                            store.autoUpdate = on
+                        },
+                    )
+                }
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                ) {
+                    val info = latestUpdate
+                    val hasApk = info?.available == true && info.asset != null
+                    val btnLabel = when {
+                        downloadingUpdate -> "Downloading $downloadPct%"
+                        checkingUpdate -> "Checking…"
+                        hasApk -> "Install v${info!!.latestVersion}"
+                        info?.available == true -> "Open release"
+                        else -> "Check updates"
+                    }
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(if (info?.available == true) nx.pri else nx.card2)
+                            .border(0.75.dp, nx.line, CircleShape)
+                            .plainClick {
+                                if (checkingUpdate || downloadingUpdate) return@plainClick
+                                if (info?.available == true) {
+                                    if (info.asset != null) {
+                                        if (!AppUpdater.canInstallPackages(ctx)) {
+                                            Toast.makeText(
+                                                ctx,
+                                                "Allow 'Install unknown apps' for Inex Link, then tap Install again",
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                            AppUpdater.openInstallPermissionSettings(ctx)
+                                            return@plainClick
+                                        }
+                                        downloadingUpdate = true
+                                        downloadPct = 0
+                                        updateNote = null
+                                        scope.launch {
+                                            val res = AppUpdater.downloadApk(ctx, info) { pct ->
+                                                ContextCompat.getMainExecutor(ctx).execute { downloadPct = pct }
+                                            }
+                                            downloadingUpdate = false
+                                            res.onSuccess { file ->
+                                                val ok = AppUpdater.launchInstaller(ctx, file)
+                                                updateNote = if (ok) "Opening installer…" else "Failed to launch installer"
+                                            }.onFailure { err ->
+                                                updateNote = "Update failed: ${err.message ?: "error"}"
+                                            }
+                                        }
+                                    } else {
+                                        runCatching {
+                                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.releaseUrl)))
+                                        }
+                                    }
+                                } else {
+                                    checkingUpdate = true
+                                    updateNote = null
+                                    scope.launch {
+                                        val res = AppUpdater.checkLatestRelease(ctx)
+                                        checkingUpdate = false
+                                        updateNote = when {
+                                            res.error != null -> "Update check failed (${res.error})"
+                                            res.available -> null
+                                            else -> "Up to date · v${res.currentVersion}"
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            btnLabel,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (info?.available == true) nx.onp else nx.tx,
+                        )
                     }
                 }
             }

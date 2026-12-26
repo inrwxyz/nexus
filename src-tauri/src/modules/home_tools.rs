@@ -566,7 +566,7 @@ pub fn favicon_cache_dir() -> PathBuf {
     let base = std::env::var("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
-    let d = base.join("Nexus").join("favicons");
+    let d = base.join("InexLink").join("favicons");
     let _ = fs::create_dir_all(&d);
     d
 }
@@ -593,7 +593,7 @@ pub fn fetch_and_cache_favicon(domain: &str) -> Option<Vec<u8>> {
         return Some(bytes);
     }
     let url = format!("https://www.google.com/s2/favicons?domain={domain}&sz=32");
-    let resp = ureq::get(&url).set("User-Agent", "Nexus/2.2").call().ok()?;
+    let resp = ureq::get(&url).set("User-Agent", "InexLink/2.2").call().ok()?;
     let mut reader = resp.into_reader();
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut reader, &mut bytes).ok()?;

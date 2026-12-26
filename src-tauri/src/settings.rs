@@ -166,11 +166,23 @@ pub struct QuickLink {
     pub url: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinnedApp {
+    pub label: String,
+    pub path: String,
+    #[serde(default)]
+    pub is_folder: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HomeConfig {
     #[serde(default = "default_shortcuts")]
     pub shortcuts: Vec<String>,
+    #[serde(default)]
+    pub apps_enabled: bool,
+    #[serde(default)]
+    pub pinned_apps: Vec<PinnedApp>,
     #[serde(default)]
     pub quick_links_enabled: bool,
     #[serde(default)]
@@ -183,18 +195,23 @@ pub struct HomeConfig {
     pub toolbar_auto_hide: bool,
     #[serde(default)]
     pub browser: String,
+    #[serde(default)]
+    pub search_browser: String,
 }
 
 impl Default for HomeConfig {
     fn default() -> Self {
         Self {
             shortcuts: default_shortcuts(),
+            apps_enabled: false,
+            pinned_apps: Vec::new(),
             quick_links_enabled: false,
             quick_links: Vec::new(),
             toolbar_edge: default_toolbar_edge(),
             toolbar_offset: default_toolbar_offset(),
             toolbar_auto_hide: false,
             browser: String::new(),
+            search_browser: String::new(),
         }
     }
 }
@@ -307,6 +324,34 @@ impl AuraSettings {
             }
         }
         self.home.quick_links = clean_links;
+        // Normalize Pinned Apps & Folders (unique by path case-insensitively, hard cap 12)
+        let mut clean_apps: Vec<PinnedApp> = Vec::new();
+        for app in self.home.pinned_apps.drain(..) {
+            let p = app.path.trim().trim_matches('"').trim().to_string();
+            if p.is_empty() || clean_apps.iter().any(|x| x.path.eq_ignore_ascii_case(&p)) {
+                continue;
+            }
+            let lbl = if app.label.trim().is_empty() {
+                std::path::Path::new(&p)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("App")
+                    .chars()
+                    .take(24)
+                    .collect()
+            } else {
+                app.label.trim().chars().take(24).collect()
+            };
+            clean_apps.push(PinnedApp {
+                label: lbl,
+                path: p,
+                is_folder: app.is_folder,
+            });
+            if clean_apps.len() >= crate::modules::app_icons::MAX_PINNED_APPS {
+                break;
+            }
+        }
+        self.home.pinned_apps = clean_apps;
         if !matches!(self.home.toolbar_edge.as_str(), "right" | "left" | "top") {
             self.home.toolbar_edge = default_toolbar_edge();
         }
@@ -346,11 +391,11 @@ impl Default for AuraSettings {
 
 pub fn get_settings_path() -> PathBuf {
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        let dir = PathBuf::from(local).join("Nexus");
+        let dir = PathBuf::from(local).join("InexLink");
         let _ = fs::create_dir_all(&dir);
-        return dir.join("nexus-settings.json");
+        return dir.join("inex-link-settings.json");
     }
-    PathBuf::from("nexus-settings.json")
+    PathBuf::from("inex-link-settings.json")
 }
 
 pub fn load_settings() -> AuraSettings {
@@ -379,7 +424,7 @@ pub fn save_settings(s: &mut AuraSettings) {
 
 const RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0";
 const APPROVED_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run\0";
-const AUTOSTART_NAME: &str = "Nexus\0";
+const AUTOSTART_NAME: &str = "Inex Link\0";
 
 fn autostart_exe() -> Option<String> {
     let cur = std::env::current_exe().ok()?;
@@ -388,7 +433,7 @@ fn autostart_exe() -> Option<String> {
     if clean.to_lowercase().contains("\\target\\debug\\") {
         // Never register a dev debug binary as login autostart; prefer installed or release exe.
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            let installed = PathBuf::from(&local).join("Nexus").join("nexus.exe");
+            let installed = PathBuf::from(&local).join("InexLink").join("inex-link.exe");
             if installed.exists() {
                 return Some(installed.to_string_lossy().to_string());
             }
@@ -396,7 +441,7 @@ fn autostart_exe() -> Option<String> {
         let rel = cur
             .parent()
             .and_then(|d| d.parent())
-            .map(|t| t.join("release").join("nexus.exe"))?;
+            .map(|t| t.join("release").join("inex-link.exe"))?;
         if rel.exists() {
             let s = rel.to_string_lossy().to_string();
             return Some(s.strip_prefix(r"\\?\").unwrap_or(&s).to_string());
@@ -480,7 +525,7 @@ pub fn apply_launch_at_login(enabled: bool) {
             )
         };
         reg_write_value(RUN_SUBKEY, AUTOSTART_NAME, REG_SZ, bytes);
-        // Ensure Windows Startup Apps does not keep Nexus disabled in StartupApproved\Run.
+        // Ensure Windows Startup Apps does not keep Inex Link disabled in StartupApproved\Run.
         reg_write_value(
             APPROVED_SUBKEY,
             AUTOSTART_NAME,
@@ -633,5 +678,41 @@ mod tests {
         assert!((s.home.toolbar_offset - 0.92).abs() < 0.001);
         assert_eq!(s.home.quick_links.len(), 3);
         assert_eq!(s.home.quick_links[0].url, "https://github.com");
+    }
+
+    #[test]
+    fn keeps_quick_links_browser_and_search_browser_independent() {
+        let legacy = r#"{ "home": { "browser": "edge" } }"#;
+        let mut parsed: AuraSettings = serde_json::from_str(legacy).unwrap();
+        parsed.normalize();
+        assert_eq!(parsed.home.browser, "edge");
+        assert_eq!(parsed.home.search_browser, "");
+
+        parsed.home.search_browser = "brave".to_string();
+        let json = serde_json::to_string(&parsed).unwrap();
+        let roundtrip: AuraSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(roundtrip.home.browser, "edge");
+        assert_eq!(roundtrip.home.search_browser, "brave");
+    }
+
+    #[test]
+    fn normalizes_pinned_apps_dedup_and_caps_at_twelve() {
+        let mut s = AuraSettings::default();
+        assert!(!s.home.apps_enabled);
+        for i in 0..15 {
+            s.home.pinned_apps.push(PinnedApp {
+                label: format!("App {i}"),
+                path: format!("C:\\Apps\\app{i}.exe"),
+                is_folder: false,
+            });
+        }
+        s.home.pinned_apps.push(PinnedApp {
+            label: "Dup".into(),
+            path: "c:\\apps\\app0.exe".into(),
+            is_folder: false,
+        });
+        s.normalize();
+        assert_eq!(s.home.pinned_apps.len(), crate::modules::app_icons::MAX_PINNED_APPS);
+        assert_eq!(s.home.pinned_apps[0].path, "C:\\Apps\\app0.exe");
     }
 }

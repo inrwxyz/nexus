@@ -9,8 +9,8 @@ use std::process::Command;
 use std::time::Duration;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const RELEASES_URL: &str = "https://github.com/inrwxyz/nexus/releases";
-const LATEST_API_URL: &str = "https://api.github.com/repos/inrwxyz/nexus/releases/latest";
+pub const RELEASES_URL: &str = "https://github.com/inrwxyz/inex-link/releases";
+const LATEST_API_URL: &str = "https://api.github.com/repos/inrwxyz/inex-link/releases/latest";
 
 #[derive(Debug, Clone)]
 pub struct UpdateCheck {
@@ -97,7 +97,7 @@ fn pick_installer_asset(
                 .and_then(|x| x.as_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            name.starts_with("nexus-") && name.ends_with("-setup.exe")
+            (name.starts_with("inexlink-") || name.starts_with("inex-link-")) && name.ends_with("-setup.exe")
         })
         .or_else(|| {
             assets.iter().find(|a| {
@@ -162,7 +162,7 @@ pub fn check_latest_release() -> UpdateCheck {
     let resp = agent
         .get(LATEST_API_URL)
         .set("Accept", "application/vnd.github+json")
-        .set("User-Agent", &format!("Nexus/{current}"))
+        .set("User-Agent", &format!("InexLink/{current}"))
         .call();
 
     match resp {
@@ -294,7 +294,7 @@ mod cng_sha256 {
 }
 
 fn sanitize_installer_name(raw: Option<&str>, version: &str) -> String {
-    let fallback = format!("Nexus-{version}-Setup.exe");
+    let fallback = format!("InexLink-{version}-Setup.exe");
     let Some(name) = raw else {
         return fallback;
     };
@@ -323,7 +323,7 @@ pub fn download_and_launch_installer(
     }
 
     let file_name = sanitize_installer_name(info.asset_name.as_deref(), &info.latest_version);
-    let temp_dir = std::env::temp_dir().join("NexusUpdate");
+    let temp_dir = std::env::temp_dir().join("InexLinkUpdate");
     std::fs::create_dir_all(&temp_dir).map_err(|e| format!("Cannot create temp folder: {e}"))?;
     let part_path = temp_dir.join(format!("{file_name}.part"));
     let final_path = temp_dir.join(&file_name);
@@ -334,7 +334,7 @@ pub fn download_and_launch_installer(
         .build();
     let resp = agent
         .get(url)
-        .set("User-Agent", &format!("Nexus/{APP_VERSION}"))
+        .set("User-Agent", &format!("InexLink/{APP_VERSION}"))
         .call()
         .map_err(|e| format!("Download failed: {e}"))?;
 
@@ -428,16 +428,16 @@ mod tests {
     fn parses_release_asset_digest_and_validates_host() {
         let json = serde_json::json!({
             "tag_name": "v2.2.0",
-            "html_url": "https://github.com/inrwxyz/nexus/releases/tag/v2.2.0",
+            "html_url": "https://github.com/inrwxyz/inex-link/releases/tag/v2.2.0",
             "assets": [
                 {
-                    "name": "NexusCompanion.apk",
-                    "browser_download_url": "https://github.com/inrwxyz/nexus/releases/download/v2.2.0/NexusCompanion.apk",
+                    "name": "InexLinkCompanion.apk",
+                    "browser_download_url": "https://github.com/inrwxyz/inex-link/releases/download/v2.2.0/InexLinkCompanion.apk",
                     "size": 1234
                 },
                 {
-                    "name": "Nexus-2.2.0-Setup.exe",
-                    "browser_download_url": "https://github.com/inrwxyz/nexus/releases/download/v2.2.0/Nexus-2.2.0-Setup.exe",
+                    "name": "InexLink-2.2.0-Setup.exe",
+                    "browser_download_url": "https://github.com/inrwxyz/inex-link/releases/download/v2.2.0/InexLink-2.2.0-Setup.exe",
                     "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
                     "size": 6761724
                 }
@@ -446,10 +446,12 @@ mod tests {
         let info = parse_release_json(&json, "2.1.0");
         assert!(info.available);
         assert_eq!(info.latest_version, "2.2.0");
-        assert_eq!(info.asset_name.as_deref(), Some("Nexus-2.2.0-Setup.exe"));
+        assert_eq!(info.asset_name.as_deref(), Some("InexLink-2.2.0-Setup.exe"));
         assert!(info.asset_url.is_some());
         assert_eq!(info.asset_sha256.as_deref().map(str::len), Some(64));
-        assert!(is_allowed_download_url("https://github.com/inrwxyz/nexus/releases/download/v2.2.0/Nexus-2.2.0-Setup.exe"));
+        assert!(is_allowed_download_url(
+            "https://github.com/inrwxyz/inex-link/releases/download/v2.2.0/InexLink-2.2.0-Setup.exe"
+        ));
         assert!(is_allowed_download_url("https://objects.githubusercontent.com/foo"));
         assert!(!is_allowed_download_url("http://github.com/foo.exe"));
         assert!(!is_allowed_download_url("https://evil.example.com/setup.exe"));

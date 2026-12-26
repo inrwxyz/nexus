@@ -1,10 +1,10 @@
 [package]
-name = "nexus"
+name = "inex-link"
 version = "2.2.0"
-description = "Nexus - Ambient Voice Automation"
+description = "Inex Link - Ambient Voice Automation"
 authors = ["inrwxyz"]
 edition = "2021"
-default-run = "nexus"
+default-run = "inex-link"
 
 [build-dependencies]
 winres = "0.1"

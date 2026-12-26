@@ -80,12 +80,12 @@ fun PairScreen(store: Store, net: Net, onDone: () -> Unit) {
                 val key = uri?.getQueryParameter("key")
                 val port = uri?.getQueryParameter("port")?.toIntOrNull() ?: 41780
                 val udp = uri?.getQueryParameter("udp")?.toIntOrNull() ?: 41781
-                if (uri?.scheme == "nexus" && uri.host == "pair" && !ip.isNullOrBlank() && !key.isNullOrBlank()) {
+                if (uri?.scheme == "inexlink" && uri.host == "pair" && !ip.isNullOrBlank() && !key.isNullOrBlank()) {
                     doPair(ip, port, udp, key)
                 } else if ((b.rawValue ?: "").startsWith("WIFI:T:ADB")) {
                     err = "This is a Wireless Debugging QR. Please scan from Phone Settings > Developer Options > Wireless Debugging > Pair device with QR code."
                 } else {
-                    err = "This is not a Nexus pairing QR."
+                    err = "This is not an Inex Link pairing QR."
                 }
             }
             .addOnFailureListener { err = "QR scanner is not available on this phone." }
@@ -102,7 +102,7 @@ fun PairScreen(store: Store, net: Net, onDone: () -> Unit) {
         Spacer(Modifier.height(14.dp))
         Text("Connect to PC", fontSize = 30.sp, fontWeight = FontWeight.Light, color = nx.tx)
         Spacer(Modifier.height(8.dp))
-        Text("On your PC open Nexus → Phone Link, then scan the QR code.", fontSize = 14.sp, color = nx.tx2)
+        Text("On your PC open Inex Link → Phone Link, then scan the QR code.", fontSize = 14.sp, color = nx.tx2)
         Spacer(Modifier.height(26.dp))
         Row(
             Modifier

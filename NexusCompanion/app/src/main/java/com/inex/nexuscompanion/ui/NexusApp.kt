@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.inex.nexuscompanion.AppUpdater
 import com.inex.nexuscompanion.BadgeKind
 import com.inex.nexuscompanion.CompanionNotification
 import com.inex.nexuscompanion.GradientBadge
@@ -82,6 +83,12 @@ fun NexusApp(store: Store, net: Net) {
     var pcName by remember { mutableStateOf(store.pcName) }
     var drawerOpen by remember { mutableStateOf(false) }
     val caps by net.capabilities.collectAsState()
+
+    LaunchedEffect(Unit) {
+        if (store.autoUpdate) {
+            AppUpdater.checkLatestRelease(ctx)
+        }
+    }
 
     DisposableEffect(net) {
         net.onUnauthorized = {

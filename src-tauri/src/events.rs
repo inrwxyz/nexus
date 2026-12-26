@@ -23,6 +23,7 @@ pub enum UiEvent {
     ScrcpyStopped,
     UpdateAvailable(Box<crate::updater::UpdateCheck>),
     TriggerCircleSearch,
+    OpenAddApp,
 }
 
 static UI_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -84,6 +85,10 @@ pub fn emit_scrcpy_stopped() {
 
 pub fn emit_update_available(info: crate::updater::UpdateCheck) {
     push(UiEvent::UpdateAvailable(Box::new(info)));
+}
+
+pub fn emit_open_add_app() {
+    push(UiEvent::OpenAddApp);
 }
 
 pub fn request_show_settings() {

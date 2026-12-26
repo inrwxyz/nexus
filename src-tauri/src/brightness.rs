@@ -1,7 +1,7 @@
 // brightness.rs — native screen brightness with first-install exclusive backend detection.
 //
 // Matches Inex Island's approach: detects once on first run after install which single backend
-// works on this PC and persists it in `%LOCALAPPDATA%\Nexus\brightness_mode.txt`:
+// works on this PC and persists it in `%LOCALAPPDATA%\InexLink\brightness_mode.txt`:
 //   - Wmi   : Laptop internal panel via WMI (`WmiMonitorBrightness` / `WmiSetBrightness`)
 //   - Ddc   : External desktop monitor via Win32 DDC/CI (`SetMonitorBrightness`)
 //   - Gamma : Last-resort GPU gamma ramp only when neither WMI nor DDC/CI exists (floor 15%)
@@ -36,7 +36,7 @@ pub enum BrightnessMode {
 
 fn mode_path() -> PathBuf {
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        let dir = PathBuf::from(local).join("Nexus");
+        let dir = PathBuf::from(local).join("InexLink");
         let _ = std::fs::create_dir_all(&dir);
         return dir.join("brightness_mode.txt");
     }

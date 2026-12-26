@@ -6,7 +6,6 @@
 // - Reliable outside-click dismissal (TIMER_BLUR + WM_KILLFOCUS)
 
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Instant;
@@ -19,7 +18,6 @@ use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, ValidateRect, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTONEAREST, SRCCOPY,
 };
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
 use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, SetFocus, VK_BACK, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LBUTTON,
@@ -182,47 +180,13 @@ pub fn close_if_open() {
     }
 }
 
-unsafe fn apply_popup_glass(hwnd: HWND, is_light: bool) {
-    #[repr(C)]
-    struct AccentPolicy {
-        accent_state: u32,
-        accent_flags: u32,
-        gradient_color: u32,
-        animation_id: u32,
-    }
-    #[repr(C)]
-    struct WcaData {
-        attrib: u32,
-        pv_data: *mut c_void,
-        cb_data: usize,
-    }
-    type SetWcaFn = unsafe extern "system" fn(HWND, *mut WcaData) -> i32;
-
-    let t = if is_light { Theme::light() } else { Theme::dark() };
+unsafe fn apply_popup_chrome(hwnd: HWND, is_light: bool) {
     let dark: i32 = if is_light { 0 } else { 1 };
     let round_pref: i32 = 2;
     let border_col: u32 = if is_light { 0x00C8_C8C8 } else { 0x0038_3838 };
     let _ = DwmSetWindowAttribute(hwnd as _, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, &dark as *const i32 as *const _, 4);
     let _ = DwmSetWindowAttribute(hwnd as _, 33, &round_pref as *const i32 as *const _, 4);
     let _ = DwmSetWindowAttribute(hwnd as _, 34, &border_col as *const u32 as *const _, 4);
-    let hmod = LoadLibraryA(c"user32.dll".as_ptr().cast());
-    if !hmod.is_null() {
-        if let Some(pa) = GetProcAddress(hmod, c"SetWindowCompositionAttribute".as_ptr().cast()) {
-            let set_wca: SetWcaFn = std::mem::transmute::<_, SetWcaFn>(pa);
-            let mut pol = AccentPolicy {
-                accent_state: 4,
-                accent_flags: 0,
-                gradient_color: t.swca_gradient_color(),
-                animation_id: 0,
-            };
-            let mut data = WcaData {
-                attrib: 19,
-                pv_data: &mut pol as *mut _ as *mut c_void,
-                cb_data: std::mem::size_of::<AccentPolicy>(),
-            };
-            let _ = set_wca(hwnd, &mut data);
-        }
-    }
 }
 
 fn popup_logical_height(show_browsers: bool, browser_count: usize, item_count: usize) -> f32 {
@@ -349,7 +313,7 @@ unsafe fn redraw(hwnd: HWND) {
         let mut opt = cell.borrow_mut();
         if opt.is_none() {
             if let Ok(d2d) = D2d::new(hwnd as isize, pw as u32, ph as u32) {
-                apply_popup_glass(hwnd, is_light);
+                apply_popup_chrome(hwnd, is_light);
                 *opt = Some((d2d, pw, ph, HashMap::new()));
             }
         }
@@ -379,10 +343,10 @@ unsafe fn redraw(hwnd: HWND) {
         }
 
         let t = if is_light { Theme::light() } else { Theme::dark() };
-        let blue = Rgba::rgb(56, 189, 248);
+        let blue = if is_light { Rgba::rgb(2, 132, 199) } else { Rgba::rgb(56, 189, 248) };
         d2d.set_scale(scale);
-        let bg = if is_light { t.main_bg.with_alpha(0.95) } else { t.main_bg.with_alpha(0.88) };
-        d2d.begin(bg);
+        d2d.begin(t.main_bg);
+        d2d.draw_metal_shell(0.0, 0.0, POP_W, lh, &t);
 
         // 1. Left browser icon toggle button (glows sky-blue when Browser Search mode is armed!)
         if browser_mode {
@@ -431,12 +395,12 @@ unsafe fn redraw(hwnd: HWND) {
         d2d.draw_line(icx + 1.8, icy + 1.8, icx + 4.8, icy + 4.8, blue, 1.6);
 
         if show_browsers {
-            d2d.draw_line(8.0, INPUT_H, POP_W - 8.0, INPUT_H, t.divider, 1.0);
+            d2d.draw_line(10.0, INPUT_H + 0.5, POP_W - 10.0, INPUT_H + 0.5, t.divider, 1.0);
             for (i, (bid, blbl, bsh, _)) in browsers.iter().take(MAX_ROWS).enumerate() {
                 let ry = INPUT_H + 3.0 + i as f32 * ROW_H;
                 let is_cur = bid == &active_browser;
                 if hover == Some(i) || is_cur {
-                    d2d.fill_rounded(5.0, ry, POP_W - 10.0, ROW_H - 2.0, 4.0, t.ctrl_hover);
+                    d2d.fill_rounded(6.0, ry, POP_W - 12.0, ROW_H - 2.0, 2.0, if is_cur { t.ctrl_active } else { t.row_hover });
                 }
                 if let Some(bmp) = icons.get(&format!("br:{bid}")) {
                     d2d.draw_bitmap(bmp, 11.0, ry + 8.0, 20.0, 20.0);
@@ -449,11 +413,11 @@ unsafe fn redraw(hwnd: HWND) {
                 }
             }
         } else if !items.is_empty() {
-            d2d.draw_line(8.0, INPUT_H, POP_W - 8.0, INPUT_H, t.divider, 1.0);
+            d2d.draw_line(10.0, INPUT_H + 0.5, POP_W - 10.0, INPUT_H + 0.5, t.divider, 1.0);
             for (i, it) in items.iter().take(MAX_ROWS).enumerate() {
                 let ry = INPUT_H + 3.0 + i as f32 * ROW_H;
                 if hover == Some(i) || sel == i {
-                    d2d.fill_rounded(5.0, ry, POP_W - 10.0, ROW_H - 2.0, 4.0, t.ctrl_hover);
+                    d2d.fill_rounded(6.0, ry, POP_W - 12.0, ROW_H - 2.0, 2.0, t.row_hover);
                 }
                 // Real native Windows icon for folders, apps, and files (zero ugly [DIR]/[APP] text boxes!)
                 let icon_opt = match it.kind {
