@@ -12,7 +12,7 @@ nexus/
 │       ├── adb/                   # AdbClient (PATH/bundled adb), WirelessManager (mDNS QR + :5555)
 │       ├── protocol/              # ServerParams, MirrorServerManager, VideoStreamReader, ControlMessage
 │       └── engine.rs              # ActiveSession (H.264 packet_rx + control_tx)
-├── src-tauri/src/
+├── src/src/
 │   ├── main.rs                    # App lifecycle, tray menu, WebView2 low-memory trim, Tauri command registration
 │   ├── settings.rs                # Persisted AuraSettings, 4 top-level modules + setup_completed gate
 │   ├── engine.rs                  # Voice loop coordinator & idle/sleep teardown

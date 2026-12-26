@@ -22,14 +22,14 @@ jobs:
         with:
           workspaces: |
             mirror-engine
-            src-tauri
+            src
 
       - name: Rust Unit Tests
         run: |
           cargo test --manifest-path mirror-engine/Cargo.toml
-          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo test --manifest-path src/Cargo.toml
 
       - name: Rust Clippy (-D warnings)
         run: |
           cargo clippy --manifest-path mirror-engine/Cargo.toml --all-targets -- -D warnings
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --manifest-path src/Cargo.toml --all-targets -- -D warnings

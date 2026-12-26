@@ -23,8 +23,8 @@ SetCompressor /SOLID lzma
 BrandingText "${COMPANY} · ${APPNAME} ${APPVERSION}"
 
 ; Modern UI 2 appearance
-!define MUI_ICON "..\src-tauri\icons\icon.ico"
-!define MUI_UNICON "..\src-tauri\icons\icon.ico"
+!define MUI_ICON "..\src\icons\icon.ico"
+!define MUI_UNICON "..\src\icons\icon.ico"
 !define MUI_ABORTWARNING
 !define MUI_COMPONENTSPAGE_NODESC
 !define MUI_WELCOME_TITLE "Welcome to ${APPNAME} Setup"
@@ -57,7 +57,7 @@ Section "${APPNAME} (Required)" SecMain
   Delete "$LOCALAPPDATA\InexLink\brightness_mode.txt"
 
   SetOutPath "$INSTDIR"
-  File "..\src-tauri\target\release\inex-link.exe"
+  File "..\src\target\release\inex-link.exe"
   File "..\vocab.json"
   File "..\aliases.json"
 

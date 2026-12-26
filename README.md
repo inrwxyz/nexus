@@ -28,10 +28,10 @@ Inex Link combines a local PC dashboard, an anodized metal edge toolbar, Smart S
 ## Features
 
 - **Home Dashboard**:
-  - **System Memory & Temp**: live RAM/CPU/junk readout with one-click `Boost` (working-set trim and temp cleanup), `Disk Cleanup`, and `Storage Checkup` on `C:`.
+  - **System Memory & Disk Cleanup**: 50/50 split top card with live `RAM` + `CPU` rings and one-click `Boost` (working-set trim and temp cleanup) alongside a `Junk` ring and `Clean` button (browser, Discord, Explorer thumbnails, `CrashDumps`, `D3DSCache`, and `%TEMP%` — never touches cookies or logins).
   - **Shortcuts (up to 9)**: uniform 4-column grid with true-color Fluent icons (`Circle to Search`, `Bing Translate`, `Calculator`, `Screenshots`, `Notepad`, `Snipping Tool`, `Recorder`, `Calendar`, `Task Manager`).
-  - **Apps & Folders (up to 12)**: master toggle placed at the left of the header (hides controls and list cleanly when off); pin Start Menu apps, `.exe`/`.lnk` paths, or folders with real Windows Shell icons (scripts such as `.bat`, `.cmd`, and `.ps1` are blocked).
-  - **Quick Links (up to 3)**: master toggle placed at the left of the header (hides controls, browser selector, and list when off) with an independent browser selector (`home.browser`) placed after `+ Add link`.
+  - **Quick Links (up to 3)**: left-aligned `+ Add link` and independent browser selector (`home.browser`); empty list auto-hides from the toolbar.
+  - **Apps & Folders**: left-aligned `+ Add app` and `−` / `+` **`Rail max` stepper (`4–12`, default `8`)** controlling how many apps appear at once in the `Apps` Slim Rail flyout; supports Start Menu apps, Microsoft Store/UWP/MSIX apps (`shell:AppsFolder\...`), `.exe`/`.lnk` paths, and folders with non-blocking Windows Shell icons and scrollbar-free mouse-wheel scrolling (scripts such as `.bat`, `.cmd`, and `.ps1` are blocked).
 - **Edge Toolbar & Smart Search**:
   - Opaque anodized metal edge-docking toolbar (`54px` vertical on Left/Right, `50px` horizontal on Top) with `18px` rounded open corners, live RAM ring, 2-line upload/download network speed, true-color icons, and optional `Auto-hide` rounded edge strip.
   - **`Apps` Slim Rail Flyout**: `54px` secondary rail with `16px` rounded corners and real Shell icons. Short lists (`<= 4`) open beside the `Apps` button; larger lists (`>= 5`) center vertically/horizontally on the toolbar. Auto-dismisses on outside left/right/middle click or `Esc`.
@@ -51,7 +51,7 @@ Inex Link combines a local PC dashboard, an anodized metal edge toolbar, Smart S
   - Built-in Android GitHub Releases updater with HTTPS allowlist, redirect validation, SHA-256 verification, and `FileProvider` install prompt.
   - **Opt-In Remote Terminal (Disabled by Default):** Requires explicitly acknowledging the security policy dialog on PC. Grants the paired phone Windows PowerShell access over local Wi-Fi. Provided as-is with no warranty; all commands and consequences are solely the user's responsibility.
 - **Screen Mirror**:
-  - Wired USB, wireless QR pairing (`_adb-tls-pairing._tcp` matching with `3.2s` mDNS auto-connect wait and duplicate wireless endpoint collapse), and persistent `:5555` Wi-Fi ADB streaming decoded with Windows Media Foundation + Direct3D 11 native window and WASAPI audio (`cpal`).
+  - Wired USB, wireless QR pairing (`_adb-tls-pairing._tcp` matching with `3.2s` mDNS auto-connect wait and duplicate wireless endpoint collapse), **6-digit Wi-Fi pairing code (`adb pair`)**, and persistent `:5555` Wi-Fi ADB streaming decoded with Windows Media Foundation + Direct3D 11 native window and WASAPI audio (`cpal`).
   - Single-window Start/Stop lifecycle (`MIRROR_STARTING` guard + `external_stop` suppression) so restarting or clicking Start never spawns duplicate mirror windows.
 - **Inex Island Bridge & Updates**:
   - Named pipe bridge (`\\.\pipe\InexIslandNexus`) for Voice and Phone Link status when Inex Island is installed.
@@ -62,7 +62,7 @@ Inex Link combines a local PC dashboard, an anodized metal edge toolbar, Smart S
 ```text
 inex-link/
 ├── mirror-engine/       # Rust ADB client, wireless pairing, and mirror stream engine
-├── src-tauri/
+├── src/
 │   ├── icons/           # App icons and embedded 48x48 true-color UI PNG icons (ui/)
 │   └── src/
 │       ├── ui/          # Win32 frameless window, tray icon, 8-tab Direct2D UI (render/, window/) & themes
@@ -82,16 +82,16 @@ inex-link/
 
 ### Windows (Rust + NSIS)
 ```powershell
-cargo build --release --manifest-path src-tauri/Cargo.toml
+cargo build --release --manifest-path src/Cargo.toml
 makensis scripts/nexus.nsi
 ```
 
 ### Tests & Lint
 ```powershell
 cargo test --manifest-path mirror-engine/Cargo.toml
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src/Cargo.toml
 cargo clippy --manifest-path mirror-engine/Cargo.toml --all-targets -- -D warnings
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path src/Cargo.toml --all-targets -- -D warnings
 ```
 
 ### Android Companion
@@ -104,16 +104,16 @@ cd NexusCompanion
 
 - Rebranded **Nexus → Inex Link** across PC (`inex-link`, `%LOCALAPPDATA%\InexLink`, `inexlink://pair`), Android (`com.inex.inexlink`), installer (`InexLink-2.2.0-Setup.exe`), updater (`inrwxyz/inex-link`), and Titanium Link Capsules icon set. *(Wake words `Hey Nexus`, `Jarvis`, `Hey Nova` and named pipe `\\.\pipe\InexIslandNexus` remain compatible.)*
 - Switched `Dark` and `Light` themes to opaque anodized metal shells with separated clean cards, removed the nested Smart Search inner box (single clean shell), and modularized `ui/render/`, `ui/window/`, and `modules/cs/trigger_pill_*.rs`.
-- Added the `Home` dashboard (`Boost`, `Disk Cleanup`, `Storage Checkup`, 4-column `Shortcuts`, toggle-gated 4-column `Apps & Folders` up to 12 with real Shell icons, and toggle-gated `Quick Links` with independent browser selection after `+ Add link`).
+- Added the `Home` dashboard (`RAM`/`CPU` rings + `Boost`, `Junk` ring + `Disk Cleanup`, 4-column `Shortcuts`, `Quick Links` with independent browser selection after `+ Add link`, and scrollable `Apps & Folders` with Start Menu + Store/UWP support, async non-blocking Shell icons, and a `4–12` `Apps` Slim Rail stepper).
 - Updated the Edge Toolbar with 16 embedded true-color PNG icons, `18px` rounded open corners, rounded `Auto-hide` pill strip, compact `Auto-hide` micro-switch, and the `54px` `Apps` Slim Rail flyout (`16px` corners, centered on the toolbar for 5+ apps, auto-dismiss on outside left/right/middle click or `Esc`).
-- Fixed Screen Mirror single-window Start/Stop lifecycle, collapsed duplicate wireless ADB entries, enlarged pairing QR codes to crisp pixel-snapped `188x188 px` modules (`>= 4`-module quiet zone), and added the Android `AppUpdater` with SHA-256 verification.
+- Fixed Screen Mirror single-window Start/Stop lifecycle, collapsed duplicate wireless ADB entries, enlarged pairing QR codes to crisp pixel-snapped `222x222 px` modules (`6x6 px`, `24px` quiet zone), added 6-digit Wi-Fi pairing code UI (`adb pair`), and added the Android `AppUpdater` with SHA-256 verification.
 
 ## Changes in v2.1.1
 
 - Migrated the desktop UI renderer from `ID2D1HwndRenderTarget` to D3D11 + DXGI composition swap chain + DirectComposition (`ID2D1DeviceContext`) with WARP fallback.
 - Enabled acrylic backdrop blur (`SetWindowCompositionAttribute`) with sharp 90-degree corners (`DWMWCP_DONOTROUND`) and monochrome frosted `Dark` and `Light` themes.
 - Increased window size to `940x760` default (`900x720` minimum), set top bar height to `36px`, replaced top bar icons with vector strokes and hover tooltips, moved `Commands` between `System` and `About`, removed redundant row subtitles, and simplified the bottom status bar.
-- Added unit tests for theme palettes and tab order in `src-tauri/src/ui/theme.rs` and `src-tauri/src/ui/state.rs`.
+- Added unit tests for theme palettes and tab order in `src/src/ui/theme.rs` and `src/src/ui/state.rs`.
 
 ## Changes in v2.1.0
 

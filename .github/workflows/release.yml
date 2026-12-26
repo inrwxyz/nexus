@@ -56,21 +56,21 @@ jobs:
         with:
           workspaces: |
             mirror-engine
-            src-tauri
+            src
 
       - name: Verify Rust Tests & Clippy
         run: |
           cargo clippy --manifest-path mirror-engine/Cargo.toml --all-targets -- -D warnings
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --manifest-path src/Cargo.toml --all-targets -- -D warnings
           cargo test --manifest-path mirror-engine/Cargo.toml
-          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo test --manifest-path src/Cargo.toml
 
       - name: Build Release Binary & NSIS Installer
         shell: pwsh
         env:
           NEXUS_STT_KEY: ${{ secrets.NEXUS_STT_KEY }}
         run: |
-          cargo build --release --manifest-path src-tauri/Cargo.toml
+          cargo build --release --manifest-path src/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
           if (-not $makensis -and (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {

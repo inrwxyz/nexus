@@ -1,6 +1,6 @@
 # Rust build targets
 target/
-src-tauri/target/
+src/target/
 mirror-engine/target/
 test-output/
 coverage/
@@ -50,7 +50,7 @@ wireless_device.json
 models/
 *.bin
 *.wav
-!src-tauri/assets/*.wav
+!src/assets/*.wav
 *.mp3
 
 # Windows OS metadata
