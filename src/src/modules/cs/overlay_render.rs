@@ -1,6 +1,7 @@
 //! Direct2D rendering for the fullscreen Circle to Search overlay.
 
 use super::{Hit, OverlayState, Rect, Tool};
+use crate::ui::commands_data::TARGET_LANGS;
 use crate::ui::d2d::TextAlign;
 use crate::ui::theme::Rgba;
 
@@ -184,12 +185,19 @@ impl OverlayState {
             self.d2d.fill_rounded(px, py, pw, 30.0, 2.0, panel_bg);
             self.d2d.stroke_rounded(px, py, pw, 30.0, 2.0, line, 1.0);
             let lang_r = Rect::new(px + 2.0, py + 2.0, 58.0, 26.0);
-            if lang_r.contains(self.mx, self.my) {
-                self.d2d.fill_rounded(lang_r.x, lang_r.y, lang_r.w, lang_r.h, 2.0, panel_hov);
+            if lang_r.contains(self.mx, self.my) || self.lang_menu_open {
+                self.d2d.fill_rounded(
+                    lang_r.x,
+                    lang_r.y,
+                    lang_r.w,
+                    lang_r.h,
+                    2.0,
+                    if self.lang_menu_open { panel_act } else { panel_hov },
+                );
             }
             let code = self.target_lang.to_ascii_uppercase();
             self.d2d.draw_text(&format!("{code} ▾"), lang_r.x, lang_r.y, lang_r.w, lang_r.h, 11.0, accent, true, TextAlign::Center, true);
-            self.hits.push((lang_r, Hit::LangCycle));
+            self.hits.push((lang_r, Hit::LangToggle));
 
             let web_r = Rect::new(px + 62.0, py + 2.0, 102.0, 26.0);
             if web_r.contains(self.mx, self.my) {
@@ -197,6 +205,46 @@ impl OverlayState {
             }
             self.d2d.draw_text("G-Translate ↗", web_r.x, web_r.y, web_r.w, web_r.h, 11.0, fg, false, TextAlign::Center, true);
             self.hits.push((web_r, Hit::GTranslateWeb));
+
+            if self.lang_menu_open {
+                let row_h = 24.0;
+                let mw = 132.0;
+                let mh = TARGET_LANGS.len() as f32 * row_h + 8.0;
+                let mx = px.clamp(8.0, (w - mw - 8.0).max(8.0));
+                let my = if py + 34.0 + mh <= h - 8.0 {
+                    py + 34.0
+                } else {
+                    (py - mh - 4.0).max(8.0)
+                };
+                self.d2d.fill_rounded(mx, my, mw, mh, 3.0, Rgba::rgba(14, 15, 20, 250));
+                self.d2d.stroke_rounded(mx, my, mw, mh, 3.0, accent.with_alpha(0.32), 1.0);
+                for (i, &(lang_code, lang_name)) in TARGET_LANGS.iter().enumerate() {
+                    let ir = Rect::new(mx + 4.0, my + 4.0 + i as f32 * row_h, mw - 8.0, row_h);
+                    let selected = self.target_lang == lang_code;
+                    let hov = ir.contains(self.mx, self.my);
+                    if selected {
+                        self.d2d.fill_rounded(ir.x, ir.y, ir.w, ir.h, 2.0, panel_act);
+                    } else if hov {
+                        self.d2d.fill_rounded(ir.x, ir.y, ir.w, ir.h, 2.0, panel_hov);
+                    }
+                    self.d2d.draw_text(
+                        lang_name,
+                        ir.x + 8.0,
+                        ir.y,
+                        ir.w - 24.0,
+                        ir.h,
+                        11.2,
+                        if selected { accent } else { fg },
+                        selected,
+                        TextAlign::Left,
+                        true,
+                    );
+                    if selected {
+                        self.d2d.draw_text("✓", ir.x + ir.w - 18.0, ir.y, 14.0, ir.h, 11.0, accent, true, TextAlign::Center, true);
+                    }
+                    self.hits.push((ir, Hit::LangSelect(lang_code)));
+                }
+            }
         }
     }
 

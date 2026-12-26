@@ -4,7 +4,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !define APPNAME "Inex Link"
-!define APPVERSION "2.2.0"
+!define APPVERSION "2.3.0"
 !define COMPANY "Inexorion"
 !define EXENAME "inex-link.exe"
 !define INSTALLDIR "$LOCALAPPDATA\InexLink"

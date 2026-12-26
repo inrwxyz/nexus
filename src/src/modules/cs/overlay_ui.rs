@@ -28,7 +28,7 @@ use super::{
     capture::FrozenFrame, copy_circle_text, lens, music, process_circle_selection,
     search_circle_text, translate_selection, TranslatedLine,
 };
-use crate::ui::commands_data::{lang_label, TARGET_LANGS};
+use crate::ui::commands_data::lang_label;
 use crate::ui::d2d::D2d;
 
 const WM_APP_OVERLAY_RESULT: u32 = WM_APP + 51;
@@ -71,7 +71,8 @@ enum Hit {
     ToolMusic,
     ToolOcr,
     Close,
-    LangCycle,
+    LangToggle,
+    LangSelect(&'static str),
     GTranslateWeb,
     AskLens,
     AskOcr,
@@ -144,6 +145,7 @@ struct OverlayState {
     win_h: f32,
     tool: Tool,
     target_lang: String,
+    lang_menu_open: bool,
     translate_mode: String,
     rail_x: f32,
     rail_y: f32,
@@ -204,6 +206,7 @@ impl OverlayState {
         self.sel_box = None;
         self.show_ask = false;
         self.show_ocr_card = false;
+        self.lang_menu_open = false;
         self.ocr_text.clear();
         self.ocr_busy = false;
         if self.tool != Tool::Translate {
@@ -332,31 +335,39 @@ impl OverlayState {
                 self.tool = Tool::Lasso;
                 self.show_ask = false;
                 self.show_ocr_card = false;
+                self.lang_menu_open = false;
                 self.tr_lines.clear();
             }
             Hit::ToolTranslate => {
                 self.tool = Tool::Translate;
                 self.show_ask = false;
                 self.show_ocr_card = false;
+                self.lang_menu_open = false;
                 self.sel_box = None;
                 self.run_translate(None);
             }
-            Hit::ToolMusic => self.launch_music(),
+            Hit::ToolMusic => {
+                self.lang_menu_open = false;
+                self.launch_music();
+            }
             Hit::ToolOcr => {
                 self.tool = Tool::Ocr;
                 self.show_ask = false;
+                self.lang_menu_open = false;
                 self.tr_lines.clear();
             }
             Hit::Close => {
+                self.lang_menu_open = false;
                 close_overlay();
             }
-            Hit::LangCycle => {
-                let idx = TARGET_LANGS
-                    .iter()
-                    .position(|(c, _)| *c == self.target_lang)
-                    .unwrap_or(0);
-                self.target_lang = TARGET_LANGS[(idx + 1) % TARGET_LANGS.len()].0.to_string();
-                if self.tool == Tool::Translate {
+            Hit::LangToggle => {
+                self.lang_menu_open = !self.lang_menu_open;
+            }
+            Hit::LangSelect(code) => {
+                self.lang_menu_open = false;
+                let changed = self.target_lang != code;
+                self.target_lang = code.to_string();
+                if self.tool == Tool::Translate && (changed || self.tr_lines.is_empty()) {
                     self.run_translate(self.sel_box);
                 }
             }
@@ -493,6 +504,7 @@ unsafe fn run_overlay_thread(
         } else {
             target_lang
         },
+        lang_menu_open: false,
         translate_mode,
         rail_x: (win_w - 62.0).max(12.0),
         rail_y: (win_h * 0.5 - 114.0).max(12.0),
@@ -586,6 +598,11 @@ unsafe extern "system" fn overlay_wnd_proc(
         }
         WM_KEYDOWN => {
             if wparam as u16 == VK_ESCAPE {
+                if st.lang_menu_open {
+                    st.lang_menu_open = false;
+                    st.invalidate();
+                    return 0;
+                }
                 DestroyWindow(hwnd);
                 return 0;
             }
@@ -606,10 +623,18 @@ unsafe extern "system" fn overlay_wnd_proc(
             st.mx = x;
             st.my = y;
             if let Some((_, hit)) = st.hits.iter().rev().find(|(r, _)| r.contains(x, y)).cloned() {
+                if !matches!(hit, Hit::LangToggle | Hit::LangSelect(_)) {
+                    st.lang_menu_open = false;
+                }
                 st.handle_hit(hit);
                 if st.dragging_rail {
                     SetCapture(hwnd);
                 }
+                return 0;
+            }
+            if st.lang_menu_open {
+                st.lang_menu_open = false;
+                st.invalidate();
                 return 0;
             }
             st.drawing = true;

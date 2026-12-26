@@ -11,46 +11,32 @@
 
 Inex Link combines a local PC dashboard, an anodized metal edge toolbar, Smart Search, Phone Link command automation, Circle to Search, and ADB screen mirroring inside a native Direct2D desktop app (no WebView2 runtime required) with opaque anodized metal `Dark`, `Light`, and `System` themes.
 
-## Preview
-
-<div align="center">
-  <img src="assets/screenshots/nexus-showcase.gif" width="840" alt="Inex Link v2.2.0 animated showcase" />
-</div>
-
-<details>
-  <summary>Static overview collage</summary>
-  <br />
-  <div align="center">
-    <img src="assets/screenshots/nexus-overview.png" width="840" alt="Inex Link v2.2.0 overview collage" />
-  </div>
-</details>
-
 ## Features
 
 - **Home Dashboard**:
-  - **System Memory & Disk Cleanup**: 50/50 split top card with live `RAM` + `CPU` rings and one-click `Boost` (working-set trim and temp cleanup) alongside a `Junk` ring and `Clean` button (browser, Discord, Explorer thumbnails, `CrashDumps`, `D3DSCache`, and `%TEMP%` — never touches cookies or logins).
-  - **Shortcuts (up to 9)**: uniform 4-column grid with true-color Fluent icons (`Circle to Search`, `Bing Translate`, `Calculator`, `Screenshots`, `Notepad`, `Snipping Tool`, `Recorder`, `Calendar`, `Task Manager`).
-  - **Quick Links (up to 3)**: left-aligned `+ Add link` and independent browser selector (`home.browser`); empty list auto-hides from the toolbar.
-  - **Apps & Folders**: left-aligned `+ Add app` and `−` / `+` **`Rail max` stepper (`4–12`, default `8`)** controlling how many apps appear at once in the `Apps` Slim Rail flyout; supports Start Menu apps, Microsoft Store/UWP/MSIX apps (`shell:AppsFolder\...`), `.exe`/`.lnk` paths, and folders with non-blocking Windows Shell icons and scrollbar-free mouse-wheel scrolling (scripts such as `.bat`, `.cmd`, and `.ps1` are blocked).
+  - **System Memory & Disk Cleanup**: Split top cards with `RAM` + `CPU` rings and one-click `Boost` (working-set trim and temp cleanup) alongside a `Junk` ring and `Clean` button (browser, Discord, Explorer thumbnails, `CrashDumps`, `D3DSCache`, and `%TEMP%` — never touches cookies or logins).
+  - **Edge Toolbar**: Dedicated card with uniform `Auto-hide` and `Enabled` switches.
+  - **Toolbar Items**: Unified switcher across **`Shortcuts`** (up to 9 built-in tools), **`Quick Links`** (up to 3 links with an independent browser picker), and **`Apps & Folders`** (Start Menu + Microsoft Store/UWP/MSIX apps and folders with async Windows Shell icons and a `4–12` `Apps` Slim Rail stepper).
 - **Edge Toolbar & Smart Search**:
-  - Opaque anodized metal edge-docking toolbar (`54px` vertical on Left/Right, `50px` horizontal on Top) with `18px` rounded open corners, live RAM ring, 2-line upload/download network speed, true-color icons, and optional `Auto-hide` rounded edge strip.
-  - **`Apps` Slim Rail Flyout**: `54px` secondary rail with `16px` rounded corners and real Shell icons. Short lists (`<= 4`) open beside the `Apps` button; larger lists (`>= 5`) center vertically/horizontally on the toolbar. Auto-dismisses on outside left/right/middle click or `Esc`.
-  - **Smart Search Flyout**: single-layer anodized metal popup for local apps, folders, files, safe math, and browser search with native OS icons and an independent browser picker.
+  - Opaque anodized metal edge-docking toolbar (`54px` vertical on Left/Right, `50px` horizontal on Top) with `18px` rounded open corners, live RAM ring, upload/download network speed, true-color icons, and `Auto-hide` pill mode.
+  - **`Apps` Slim Rail Flyout**: `54px` secondary rail with `16px` rounded corners and real Shell icons; dismisses on outside click or `Esc`.
+  - **Smart Search Flyout**: Local apps, folders, files, safe math, and browser search with native OS icons and an independent browser picker.
 - **PC Automation (via Phone Link)**:
   - Multi-command chaining (`"open Chrome and Spotify"`) with verb inheritance (`open`, `close`, `minimize`, `maximize`, `focus`).
   - Media controls for Spotify and YouTube via Windows SMTC, offline Chromium/Firefox browser profile launching, browser-first `search ...` routing, tab shortcuts, foreground-aware scrolling, volume/brightness, screenshots, and timed power actions.
-  - Built-in desktop microphone wake-word / Google Chromium v2 speech-to-text has been removed. All PC commands sent from the Android Phone Link companion continue to work directly over local Wi-Fi.
+  - Desktop microphone listening, wake-word detection, and Google Chromium v2 speech-to-text have been removed. Commands sent from the Android Phone Link companion continue to work directly over local Wi-Fi.
 - **Circle to Search (Native Direct2D Overlay)**:
-  - Active-monitor freeze overlay with freehand lasso selection, draggable tool rail, offline Windows OCR, in-place or web Google Translate, Google Lens visual search, and WASAPI loopback music recognition.
-  - **Known OCR Limitation:** Offline recognition relies on the built-in Windows OCR engine (`Windows.Media.Ocr`), which works best on light/white backgrounds. Text on dark or black backgrounds may be missed or misread due to this built-in Windows OCR limitation; dark-surface fallback passes improve some cases but do not fully resolve it.
+  - Settings focused on `Enable Circle to Search`, `Global Hotkey`, and `Search Browser`.
+  - Active-monitor freeze overlay with freehand lasso selection, draggable tool rail, offline Windows OCR, a 12-language dropdown popup, in-place or web Google Translate (`G-Translate ↗`), Google Lens visual search, and WASAPI loopback music recognition.
+  - **Known OCR Limitation:** Offline recognition relies on the built-in Windows OCR engine (`Windows.Media.Ocr`), which works best on light backgrounds and supports only installed Windows OCR language packs (Bengali OCR is not provided by `Windows.Media.Ocr`). Use `G-Translate ↗` inside the overlay for Bengali or complex dark-background image translation.
 - **Phone Link (`Inex Link` Android App)**:
   - Local Wi-Fi QR pairing (`inexlink://pair?...`) with pixel-snapped crisp QR codes, instant unpair sync, and synced phone wallpaper preview.
   - Wireless UDP trackpad, keyboard relay, background clipboard sync (text, links, images), PC-to-phone audio, and remote power controls.
   - Built-in Android GitHub Releases updater with HTTPS allowlist, redirect validation, SHA-256 verification, and `FileProvider` install prompt.
   - **Opt-In Remote Terminal (Disabled by Default):** Requires explicitly acknowledging the security policy dialog on PC. Grants the paired phone Windows PowerShell access over local Wi-Fi. Provided as-is with no warranty; all commands and consequences are solely the user's responsibility.
 - **Screen Mirror**:
-  - Wired USB, wireless QR pairing (`_adb-tls-pairing._tcp` matching with `3.2s` mDNS auto-connect wait and duplicate wireless endpoint collapse), **6-digit Wi-Fi pairing code (`adb pair`)**, and persistent `:5555` Wi-Fi ADB streaming decoded with Windows Media Foundation + Direct3D 11 native window and WASAPI audio (`cpal`).
-  - Single-window Start/Stop lifecycle (`MIRROR_STARTING` guard + `external_stop` suppression) so restarting or clicking Start never spawns duplicate mirror windows.
+  - Wired USB, wireless QR pairing (`_adb-tls-pairing._tcp`), 6-digit Wi-Fi pairing code (`adb pair`), and persistent `:5555` Wi-Fi ADB streaming decoded with Windows Media Foundation + Direct3D 11 native window and WASAPI audio (`cpal`).
+  - Uniformly aligned `Video & Audio` controls (`Resolution`, `Bitrate`, `Frame rate` with **`Default` native refresh rate / `60` / `120`**, `Audio buffer`, `Audio codec`) and grouped `Options` switches.
 - **Inex Island Bridge & Updates**:
   - Named pipe bridge (`\\.\pipe\InexIslandNexus`) for timer HUD and Phone Link status when Inex Island is installed.
   - Login autostart via Windows Registry (`Run` + `StartupApproved\Run`) and GitHub Releases update check (`inrwxyz/inex-link`).
@@ -99,33 +85,30 @@ cd NexusCompanion
 ./gradlew assembleRelease
 ```
 
-## Recent Changes
+## Changes in v2.3.0
 
-- **Removed PC Voice System & Speech-to-Text v2:** Completely removed the `Voice` tab, microphone listener, `Hey Nexus` / `Jarvis` / `Hey Nova` wake-word detection, Google Chromium Speech Recognition v2 client, and dead voice-only helpers (`voice.rs`, `engine.rs`, `wake_word.rs`, `TIMER_VOICE_RESET`, mic tray toggle, and Voice frames from the showcase GIF).
-- **Phone Link Commands Preserved:** Extracted shared normalization/fuzzy-matching helpers into `text_util.rs` and kept `executor/*` plus `/api/companion/command` and `/api/companion/voice` intact so all Phone Link commands continue to work unchanged.
+- Removed the desktop Voice section, microphone wake-word engine, Google Chromium v2 speech-to-text endpoint, and voice-only dead code (`voice.rs`, `engine.rs`, `wake_word.rs`, `TIMER_VOICE_RESET`, mic tray toggle). Extracted shared helpers into `text_util.rs` and kept `executor/*`, `/api/companion/command`, and `/api/companion/voice` intact so all Phone Link commands continue to work unchanged.
+- Redesigned `Home` with a dedicated `Edge Toolbar` card (uniform `Auto-hide` and `Enabled` switches) and a unified `Toolbar Items` switcher (`Shortcuts` | `Quick Links` | `Apps & Folders`).
+- Simplified `Circle to Search` settings to `Enable`, `Global Hotkey`, and `Search Browser`, and restored a 12-language dropdown popup in the overlay.
+- Reorganized `Screen Mirror` into `Video & Audio` (uniform `234px` controls) and `Options`, added **`Default`** native phone refresh rate (`max_fps = 0`) alongside `60` and `120`, equalized `Show QR` / `Pair code` / `IP & port` buttons, and removed the duplicate `Cancel` button inside the QR panel.
+- Moved `Appearance` (`Theme`) to the top of `System`, shortened `About` labels, removed overlapping top-bar hover tooltips, fixed disabled button alpha in Light mode, and fixed the `Edge Toolbar` hover timer cancellation bug so auto-hide collapses reliably when the pointer leaves.
+- Removed old screenshot and GIF files from `assets/screenshots/`.
 
 ## Changes in v2.2.0
 
-- Rebranded **Nexus → Inex Link** across PC (`inex-link`, `%LOCALAPPDATA%\InexLink`, `inexlink://pair`), Android (`com.inex.inexlink`), installer (`InexLink-2.2.0-Setup.exe`), updater (`inrwxyz/inex-link`), and Titanium Link Capsules icon set. *(Named pipe `\\.\pipe\InexIslandNexus` remains compatible.)*
-- Switched `Dark` and `Light` themes to opaque anodized metal shells with separated clean cards, removed the nested Smart Search inner box (single clean shell), and modularized `ui/render/`, `ui/window/`, and `modules/cs/trigger_pill_*.rs`.
-- Added the `Home` dashboard (`RAM`/`CPU` rings + `Boost`, `Junk` ring + `Disk Cleanup`, 4-column `Shortcuts`, `Quick Links` with independent browser selection after `+ Add link`, and scrollable `Apps & Folders` with Start Menu + Store/UWP support, async non-blocking Shell icons, and a `4–12` `Apps` Slim Rail stepper).
-- Updated the Edge Toolbar with 16 embedded true-color PNG icons, `18px` rounded open corners, rounded `Auto-hide` pill strip, compact `Auto-hide` micro-switch, and the `54px` `Apps` Slim Rail flyout (`16px` corners, centered on the toolbar for 5+ apps, auto-dismiss on outside left/right/middle click or `Esc`).
-- Fixed Screen Mirror single-window Start/Stop lifecycle, collapsed duplicate wireless ADB entries, enlarged pairing QR codes to crisp pixel-snapped `222x222 px` modules (`6x6 px`, `24px` quiet zone), added 6-digit Wi-Fi pairing code UI (`adb pair`), and added the Android `AppUpdater` with SHA-256 verification.
+- Rebranded **Nexus → Inex Link** across PC (`inex-link`, `%LOCALAPPDATA%\InexLink`, `inexlink://pair`), Android (`com.inex.inexlink`), updater (`inrwxyz/inex-link`), and Titanium Link Capsules icon set.
+- Switched `Dark` and `Light` themes to opaque anodized metal shells and modularized `ui/render/`, `ui/window/`, and `modules/cs/trigger_pill_*.rs`.
+- Added the `Home` dashboard, Edge Toolbar with 16 embedded true-color PNG icons, `Apps` Slim Rail flyout, 6-digit Wi-Fi pairing code UI, and Android `AppUpdater` with SHA-256 verification.
 
 ## Changes in v2.1.1
 
-- Migrated the desktop UI renderer from `ID2D1HwndRenderTarget` to D3D11 + DXGI composition swap chain + DirectComposition (`ID2D1DeviceContext`) with WARP fallback.
-- Enabled acrylic backdrop blur (`SetWindowCompositionAttribute`) with sharp 90-degree corners (`DWMWCP_DONOTROUND`) and monochrome frosted `Dark` and `Light` themes.
-- Increased window size to `940x760` default (`900x720` minimum), set top bar height to `36px`, replaced top bar icons with vector strokes and hover tooltips, moved `Commands` between `System` and `About`, removed redundant row subtitles, and simplified the bottom status bar.
-- Added unit tests for theme palettes and tab order in `src/src/ui/theme.rs` and `src/src/ui/state.rs`.
+- Migrated desktop UI rendering to D3D11 + DXGI composition swap chain + DirectComposition (`ID2D1DeviceContext`) with WARP fallback.
+- Added unit tests for theme palettes and tab order.
 
 ## Changes in v2.1.0
 
-- Replaced Tauri v2 and WebView2 with a native Win32 + Direct2D/DirectWrite desktop UI across 7 tabs (`Voice`, `Commands`, `Circle to Search`, `Phone Link`, `Screen Mirror`, `System`, `About`) with `Dark`, `Light`, and `System` theme modes.
-- Ported the Circle to Search fullscreen overlay to Direct2D (`overlay_ui.rs`), fixing `rgb()`/`rgba()` background color parsing for in-place translation.
-- Added synced phone wallpaper preview inside Phone Link, live `cpal` mic input meter in Voice, and native Screen Mirror/QR controls.
-- Removed obsolete frontend assets (`ui/`, `styles-parts/`, `package.json`, Vite/Vitest configs, `tauri.conf.json`) and switched packaging to NSIS Modern UI 2 (`scripts/nexus.nsi`).
-- Replaced `tauri-plugin-updater` and `tauri-plugin-single-instance` with a Win32 single-instance mutex, `Shell_NotifyIconW` tray menu, and a GitHub Releases update check (`updater.rs`).
+- Replaced Tauri v2 and WebView2 with a native Win32 + Direct2D/DirectWrite desktop UI.
+- Switched packaging to NSIS Modern UI 2 (`scripts/nexus.nsi`).
 
 ## License
 

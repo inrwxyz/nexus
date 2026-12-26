@@ -1,6 +1,6 @@
 [package]
 name = "inex-link"
-version = "2.2.0"
+version = "2.3.0"
 description = "Inex Link - Windows Desktop Assistant & Phone Companion"
 authors = ["inrwxyz"]
 edition = "2021"

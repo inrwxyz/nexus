@@ -391,11 +391,17 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     } else {
                         home_tools::launch_shortcut(&id);
                     }
+                    if runtime().lock().unwrap().cfg.auto_hide {
+                        SetTimer(hwnd, TIMER_HOVER, 100, None);
+                    }
                 }
                 Some(ToolbarHit::QuickLink(i)) => {
                     if let Some((_, url)) = cfg_links.get(i) {
                         let br = runtime().lock().unwrap().cfg.quick_links_browser.clone();
                         home_tools::open_quick_link_in(url, &br);
+                    }
+                    if runtime().lock().unwrap().cfg.auto_hide {
+                        SetTimer(hwnd, TIMER_HOVER, 100, None);
                     }
                 }
                 Some(ToolbarHit::SmartSearch) => {
@@ -489,25 +495,35 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     if inside {
                         runtime().lock().unwrap().leave_ticks = 0;
                     } else {
-                        let (collapse, clear_hov) = {
+                        let (collapse, clear_hov, keep_polling) = {
                             let mut rt = runtime().lock().unwrap();
                             let ch = rt.hover_hit.is_some();
                             rt.hover_hit = None;
-                            rt.leave_ticks = rt.leave_ticks.saturating_add(1);
-                            let col = rt.cfg.auto_hide && rt.expanded && !rt.mouse_down && !super::super::smart_popup::is_open() && !apps_rail::is_open() && rt.leave_ticks >= 4;
+                            let popup_open = super::super::smart_popup::is_open() || apps_rail::is_open();
+                            if popup_open {
+                                rt.leave_ticks = 0;
+                            } else {
+                                rt.leave_ticks = rt.leave_ticks.saturating_add(1);
+                            }
+                            let col = rt.cfg.auto_hide && rt.expanded && !rt.mouse_down && !popup_open && rt.leave_ticks >= 2;
                             if col {
                                 rt.expanded = false;
                                 rt.slide_target = 0.0;
                                 rt.leave_ticks = 0;
                             }
-                            (col, ch)
+                            let kp = rt.cfg.auto_hide && rt.expanded && !col;
+                            (col, ch, kp)
                         };
                         if collapse {
                             KillTimer(hwnd, TIMER_HOVER);
                             sync_timers(hwnd);
                         } else if clear_hov {
-                            KillTimer(hwnd, TIMER_HOVER);
+                            if !keep_polling {
+                                KillTimer(hwnd, TIMER_HOVER);
+                            }
                             render_toolbar(hwnd, false);
+                        } else if !keep_polling {
+                            KillTimer(hwnd, TIMER_HOVER);
                         }
                     }
                 }

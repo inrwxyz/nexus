@@ -79,7 +79,7 @@ jobs:
             $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
           }
           $ver = '${{ github.ref_name }}'.TrimStart('v')
-          if (-not $ver) { $ver = '2.2.0' }
+          if (-not $ver) { $ver = '2.3.0' }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $outExe = Join-Path $PWD "dist\InexLink-$ver-Setup.exe"
           & $makensis "/DOUTFILE=$outExe" "scripts\nexus.nsi"
@@ -102,13 +102,13 @@ jobs:
           - **Android Companion App:** `InexLinkCompanion.apk`
 
           ### Changes
-          - Rebranded **Nexus → Inex Link** across PC (`inex-link`), Android (`com.inex.inexlink`), installer (`InexLink-__VER__-Setup.exe`), updater (`inrwxyz/inex-link`), and Titanium Link Capsules icon set.
-          - Added opaque anodized metal `Dark`, `Light`, and `System` themes and modularized `ui/render/`, `ui/window/`, and `modules/cs/trigger_pill_*.rs`.
-          - Reorganized the `Home` dashboard with uniform buttons (`Clean`/`Checkup`, `+ Add` actions), 4-column `Shortcuts` and `Apps & Folders` grids (up to 12 pinned apps/folders with real Shell icons), and front-placed toggles for `Apps & Folders` and `Quick Links` (hiding controls and lists when off, with browser picker after `+ Add link`).
-          - Upgraded the Edge Toolbar with true-color PNG icons, `18px` rounded open corners, rounded `Auto-hide` edge strip, single-layer Smart Search flyout, and the `54px` `Apps` Slim Rail flyout (`16px` corners, centered on the toolbar for 5+ apps, dismisses on outside click/right-click/`Esc`).
-          - Fixed Screen Mirror single-window Start/Stop lifecycle, collapsed duplicate wireless ADB endpoints, enlarged pairing QR codes to pixel-snapped `188x188 px` modules, and added the Android SHA-256-verified `AppUpdater`.
-          - Removed the desktop Voice section and Google Chromium v2 speech-to-text endpoint; all Phone Link commands continue to work unchanged.
-          - *Notice:* Windows built-in OCR works best on light backgrounds (see README for details).
+          - Removed the desktop Voice section, microphone wake-word engine, Google Chromium v2 speech-to-text endpoint, and voice-only dead code (`voice.rs`, `engine.rs`, `wake_word.rs`, `TIMER_VOICE_RESET`, mic tray toggle). Extracted shared helpers into `text_util.rs`; all Phone Link commands and endpoints (`/api/companion/command`, `/api/companion/voice`) remain intact.
+          - Redesigned `Home` with a dedicated `Edge Toolbar` card (`Auto-hide` and `Enabled` switches) and a unified `Toolbar Items` switcher (`Shortcuts` | `Quick Links` | `Apps & Folders`).
+          - Simplified `Circle to Search` settings to `Enable`, `Global Hotkey`, and `Search Browser`, and restored a 12-language dropdown popup in the overlay.
+          - Reorganized `Screen Mirror` into `Video & Audio` (uniform `234px` controls) and `Options`, added **`Default`** native phone refresh rate (`max_fps = 0`) alongside `60` and `120`, equalized `Show QR` / `Pair code` / `IP & port` buttons, and removed the duplicate `Cancel` button inside the QR panel.
+          - Moved `Appearance` (`Theme`) to the top of `System`, shortened `About` labels, removed overlapping top-bar hover tooltips, fixed disabled button alpha in Light mode, and fixed the `Edge Toolbar` hover timer bug so auto-hide collapses reliably when the pointer leaves.
+          - Removed old screenshot and GIF files from `assets/screenshots/` and updated `README.md`.
+          - *Notice:* Offline OCR uses `Windows.Media.Ocr`, which works best on light backgrounds and supports only installed Windows OCR language packs (Bengali is not provided). Use `G-Translate ↗` inside the overlay for Bengali or dark-background image translation.
           '@
           $notes = $notes.Replace('__TAG__', $tag).Replace('__VER__', $ver)
           gh release create $tag $setup InexLinkCompanion.apk --title "Inex Link $tag" --notes $notes
