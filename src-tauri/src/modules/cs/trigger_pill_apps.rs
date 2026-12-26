@@ -28,7 +28,7 @@ use crate::ui::d2d::{D2d, TextAlign};
 use crate::ui::theme::{Rgba, Theme};
 
 const RAIL_W: f32 = 54.0;
-const RAIL_GAP: f32 = 10.0;
+const RAIL_GAP: f32 = 8.0;
 const TIMER_DISMISS: usize = 1;
 const WM_APP_REFRESH: u32 = WM_APP + 10;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -181,9 +181,9 @@ fn rail_layout(count: usize, is_top: bool) -> (f32, f32, Vec<RailHit>) {
 fn compute_flyout_pos(cfg: &AppsFlyoutCfg, ww: i32, wh: i32) -> (i32, i32) {
     let (bx, by, bw, bh) = cfg.bar_rect;
     let (ax, ay, aw, ah) = cfg.anchor_rect;
-    let gap = (RAIL_GAP * cfg.scale).round() as i32;
+    let gap = (RAIL_GAP * cfg.scale).round().clamp(6.0, 9.0) as i32;
     let work = unsafe {
-        let hmon = MonitorFromPoint(POINT { x: ax, y: ay }, MONITOR_DEFAULTTONEAREST);
+        let hmon = MonitorFromPoint(POINT { x: bx + bw / 2, y: by + bh / 2 }, MONITOR_DEFAULTTONEAREST);
         let mut mi: MONITORINFO = std::mem::zeroed();
         mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
         if GetMonitorInfoW(hmon, &mut mi) != 0 {

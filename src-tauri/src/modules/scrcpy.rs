@@ -571,22 +571,31 @@ fn mdns_rows(text: &str, kind: &str) -> Vec<(String, String)> {
 
 /// Picks the pairing service advertised for this QR: prefers exact/substring name match,
 /// or falls back to a newly-appeared `_adb-tls-pairing._tcp` entry (some OEM ROMs ignore QR `S:`).
+/// Prefers IPv4 endpoints over IPv6 literals when multiple rows appear.
 fn pick_pairing_addr(
     rows: &[(String, String)],
     name: &str,
     baseline: &std::collections::HashSet<String>,
 ) -> Option<String> {
-    if let Some((_, addr)) = rows
+    let matches: Vec<&(String, String)> = rows
         .iter()
-        .find(|(n, _)| n == name || n.contains(name) || name.contains(n.as_str()))
-    {
+        .filter(|(n, _)| n == name || n.contains(name) || name.contains(n.as_str()))
+        .collect();
+    if let Some((_, addr)) = matches.iter().find(|(_, a)| !a.starts_with('[')) {
+        return Some(addr.clone());
+    }
+    if let Some((_, addr)) = matches.first() {
         return Some(addr.clone());
     }
     let fresh: Vec<&(String, String)> = rows
         .iter()
         .filter(|(n, a)| !baseline.contains(&format!("{n}|{a}")))
         .collect();
-    if fresh.len() == 1 {
+    if let Some((_, addr)) = fresh.iter().find(|(_, a)| !a.starts_with('[')) {
+        if fresh.iter().filter(|(_, a)| !a.starts_with('[')).count() == 1 {
+            return Some(addr.clone());
+        }
+    } else if fresh.len() == 1 {
         return Some(fresh[0].1.clone());
     }
     None
@@ -594,6 +603,7 @@ fn pick_pairing_addr(
 
 async fn qr_task(id: u64, name: String, pw: String) {
     let adb = match adb_client() { Ok(a) => a, Err(e) => return qr_set(id, "error", &e) };
+    let _ = adb_out(&adb, &["start-server"]).await;
     let initial = adb_out(&adb, &["mdns", "services"]).await;
     let baseline: std::collections::HashSet<String> = mdns_rows(&initial, "_adb-tls-pairing._tcp")
         .into_iter()
@@ -613,7 +623,9 @@ async fn qr_task(id: u64, name: String, pw: String) {
     };
     qr_set(id, "pairing", "Phone detected. Pairing…");
     let out = adb_out(&adb, &["pair", &pair_addr, &pw]).await;
-    if !out.contains("Successfully paired") { return qr_set(id, "error", out.trim()); }
+    if !out.contains("Successfully paired") && !out.to_ascii_lowercase().contains("already paired") {
+        return qr_set(id, "error", out.trim());
+    }
     let ip = pair_addr.split(':').next().unwrap_or("").to_string();
     qr_set(id, "pairing", "Paired! Connecting to phone…");
 
@@ -682,7 +694,7 @@ pub fn sc_qr_start_matrix() -> Result<(usize, Vec<bool>), String> {
     ensure_enabled()?;
     let id = QR_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let u = uuid::Uuid::new_v4();
-    let name = format!("inexlink-{}", &u.simple().to_string()[..6]);
+    let name = format!("nexus-{}", &u.simple().to_string()[..6]);
     let pw = format!("{:06}", u.as_u128() % 1_000_000);
     let data = format!("WIFI:T:ADB;S:{name};P:{pw};;");
     let code = qrcode::QrCode::new(data.as_bytes()).map_err(|e| e.to_string())?;
@@ -784,7 +796,7 @@ mod tests {
             ("adb-b0f33732-XRdQL6".into(), "192.168.0.155:37825".into()),
         ];
         assert_eq!(
-            pick_pairing_addr(&rows, "inexlink-abc123", &base).as_deref(),
+            pick_pairing_addr(&rows, "nexus-abc123", &base).as_deref(),
             Some("192.168.0.155:37825")
         );
         assert_eq!(

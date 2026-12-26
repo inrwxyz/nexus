@@ -204,7 +204,7 @@ fn popup_logical_height(show_browsers: bool, browser_count: usize, item_count: u
 
 #[allow(clippy::too_many_arguments)]
 fn calc_pos(edge: &str, ax: i32, ay: i32, aw: i32, ah: i32, scale: f32, pw: i32, ph: i32) -> (i32, i32) {
-    let gap = (14.0 * scale).round() as i32;
+    let gap = (10.0 * scale).round().clamp(7.0, 10.0) as i32;
     let input_h_px = (INPUT_H * scale).round() as i32;
     let work = unsafe {
         let hmon = MonitorFromPoint(POINT { x: ax, y: ay }, MONITOR_DEFAULTTONEAREST);

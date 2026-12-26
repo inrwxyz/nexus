@@ -405,8 +405,14 @@ impl D2d {
             return;
         }
         let (tl, tr, br, bl) = radii;
-        let Some(geo) = self.build_rounded_rect_geo(x, y, w, h, (tl, tr, br, bl)) else {
-            self.draw_metal_shell(x, y, w, h, t);
+        let (fx, fy, fw, fh) = match dock_edge {
+            Some("right") => (x, y, w + 1.5, h),
+            Some("left") => (x - 1.5, y, w + 1.5, h),
+            Some("top") => (x, y - 1.5, w, h + 1.5),
+            _ => (x, y, w, h),
+        };
+        let Some(geo) = self.build_rounded_rect_geo(fx, fy, fw, fh, (tl, tr, br, bl)) else {
+            self.draw_metal_shell(fx, fy, fw, fh, t);
             return;
         };
         unsafe {
@@ -414,10 +420,10 @@ impl D2d {
             if let Ok(layer) = layer {
                 let params = D2D1_LAYER_PARAMETERS {
                     contentBounds: D2D_RECT_F {
-                        left: x,
-                        top: y,
-                        right: x + w,
-                        bottom: y + h,
+                        left: fx,
+                        top: fy,
+                        right: fx + fw,
+                        bottom: fy + fh,
                     },
                     geometricMask: std::mem::ManuallyDrop::new(Some(geo.clone().into())),
                     maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
@@ -427,12 +433,12 @@ impl D2d {
                     layerOptions: Default::default(),
                 };
                 ID2D1RenderTarget::PushLayer(&self.rt, &params, &layer);
-                self.draw_metal_shell(x, y, w, h, t);
+                self.draw_metal_shell(fx, fy, fw, fh, t);
                 ID2D1RenderTarget::PopLayer(&self.rt);
                 let _ = std::mem::ManuallyDrop::into_inner(params.geometricMask);
                 let _ = std::mem::ManuallyDrop::into_inner(params.opacityBrush);
             } else {
-                self.draw_metal_shell(x, y, w, h, t);
+                self.draw_metal_shell(fx, fy, fw, fh, t);
             }
             // Draw crisp 1px rounded hairline border, masking out the docked screen edge flush.
             let pad = 0.5;
@@ -1239,6 +1245,12 @@ mod tests {
         assert_eq!(cell, 5.0);
         assert!(pad >= cell * 4.0);
         assert_eq!(cell.fract(), 0.0);
+
+        // Screen Mirror QR (29x29 modules) in 222px box at 100% DPI -> exact 6px modules, 24px quiet zone (= 4.0*6px)
+        let (cell2, pad2, _) = qr_layout_px(29, 222.0, 1.0);
+        assert_eq!(cell2, 6.0);
+        assert_eq!(pad2, 24.0);
+        assert!(pad2 >= cell2 * 4.0);
 
         // Phone Link QR (37x37 modules) in 188px box at 100% DPI -> 4px modules, 20px quiet zone (>= 16px = 4*4px)
         let (cell_p, pad_p, _) = qr_layout_px(37, 188.0, 1.0);

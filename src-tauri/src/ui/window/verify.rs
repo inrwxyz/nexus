@@ -278,7 +278,7 @@ impl WindowCtx {
             render::draw(&mut self.d2d, &mut self.st, self.win_w, self.win_h);
             let _ = self.capture_bmp(&dir.join(fname));
         }
-        let sample_qr = qrcode::QrCode::new(b"WIFI:T:ADB;S:inexlink-verify;P:123456;;").ok().map(|c| {
+        let sample_qr = qrcode::QrCode::new(b"WIFI:T:ADB;S:nexus-verify;P:123456;;").ok().map(|c| {
             (
                 c.width(),
                 c.to_colors().into_iter().map(|p| p == qrcode::Color::Dark).collect::<Vec<bool>>(),

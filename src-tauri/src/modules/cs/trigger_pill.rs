@@ -21,6 +21,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     GetDC, GetDeviceCaps, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, LOGPIXELSX, MONITORINFO,
     MONITOR_DEFAULTTONEAREST,
 };
+use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
@@ -30,9 +31,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, ASFW_ANY, CS_HREDRAW, CS_VREDRAW, IDC_HAND, MF_CHECKED, MF_SEPARATOR,
     MF_STRING, MF_UNCHECKED, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
     SW_HIDE, SW_SHOWNOACTIVATE, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, WM_APP, WM_CLOSE,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETTINGCHANGE,
-    WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::modules::{app_icons, home_tools::{self, NetSpeedTracker}};
@@ -491,23 +492,46 @@ fn compute_pos(work: RECT, edge: &str, offset: f32, ww: i32, wh: i32, slide_t: f
     }
 }
 
+fn monitor_scale_for_hwnd(hwnd: HWND, fallback: f32) -> f32 {
+    unsafe {
+        let mut rc: RECT = std::mem::zeroed();
+        let pt = if GetWindowRect(hwnd, &mut rc) != 0 {
+            POINT { x: (rc.left + rc.right) / 2, y: (rc.top + rc.bottom) / 2 }
+        } else {
+            POINT { x: 0, y: 0 }
+        };
+        let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        let mut dx: u32 = 0;
+        let mut dy: u32 = 0;
+        if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) == 0 && dx > 0 {
+            return (dx as f32 / 96.0).clamp(0.75, 3.0);
+        }
+        let wd = GetDpiForWindow(hwnd);
+        if wd > 0 {
+            return (wd as f32 / 96.0).clamp(0.75, 3.0);
+        }
+        if fallback.is_finite() && fallback >= 0.75 { fallback } else { 1.0 }
+    }
+}
+
 unsafe fn position_only(hwnd: HWND) {
-    let (cfg, slide_t, as_pill, s) = {
+    let (cfg, slide_t, as_pill, prev_s) = {
         let rt = runtime().lock().unwrap();
         (rt.cfg.clone(), rt.slide_t, rt.showing_pill, rt.scale)
     };
+    let s = monitor_scale_for_hwnd(hwnd, prev_s);
     let (lw, lh, _) = compute_layout(&cfg, as_pill);
     let ww = (lw * s).round().max(1.0) as i32;
     let wh = (lh * s).round().max(1.0) as i32;
     let mut rc: RECT = std::mem::zeroed();
     let _ = GetWindowRect(hwnd, &mut rc);
-    let work = current_work_area(POINT { x: rc.left, y: rc.top });
+    let work = current_work_area(POINT { x: (rc.left + rc.right) / 2, y: (rc.top + rc.bottom) / 2 });
     let (wx, wy) = compute_pos(work, &cfg.edge, cfg.offset, ww, wh, slide_t, as_pill);
     SetWindowPos(hwnd, std::ptr::null_mut(), wx, wy, 0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
 unsafe fn render_toolbar(hwnd: HWND, reposition: bool) {
-    let (cfg, as_pill, hover_hit, ram_pct, boost_start, boost_from, boost_to, up_bps, dn_bps, slide_t, s) = {
+    let (cfg, as_pill, hover_hit, ram_pct, boost_start, boost_from, boost_to, up_bps, dn_bps, slide_t, prev_s) = {
         let rt = runtime().lock().unwrap();
         (
             rt.cfg.clone(),
@@ -523,12 +547,16 @@ unsafe fn render_toolbar(hwnd: HWND, reposition: bool) {
             rt.scale,
         )
     };
+    let s = monitor_scale_for_hwnd(hwnd, prev_s);
     let (lw, lh, hits) = compute_layout(&cfg, as_pill);
     let ww = (lw * s).round().max(1.0) as i32;
     let wh = (lh * s).round().max(1.0) as i32;
+    let paint_lw = ww as f32 / s;
+    let paint_lh = wh as f32 / s;
 
     {
         let mut rt = runtime().lock().unwrap();
+        rt.scale = s;
         rt.hits = hits
             .iter()
             .map(|h| HitZone { x: h.x * s, y: h.y * s, w: h.w * s, h: h.h * s, kind: h.kind.clone() })
@@ -538,7 +566,7 @@ unsafe fn render_toolbar(hwnd: HWND, reposition: bool) {
     let mut cur_rc: RECT = std::mem::zeroed();
     let got_rc = GetWindowRect(hwnd, &mut cur_rc) != 0;
     let (wx, wy) = if reposition || !got_rc {
-        let work = current_work_area(POINT { x: cur_rc.left, y: cur_rc.top });
+        let work = current_work_area(POINT { x: (cur_rc.left + cur_rc.right) / 2, y: (cur_rc.top + cur_rc.bottom) / 2 });
         compute_pos(work, &cfg.edge, cfg.offset, ww, wh, slide_t, as_pill)
     } else {
         (cur_rc.left, cur_rc.top)
@@ -611,8 +639,8 @@ unsafe fn render_toolbar(hwnd: HWND, reposition: bool) {
             &hits,
             hover_hit.as_ref(),
             as_pill,
-            lw,
-            lh,
+            paint_lw,
+            paint_lh,
             s,
             ram_pct,
             boost_start,
@@ -852,7 +880,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             sync_timers(hwnd);
             0
         }
-        WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => {
+            if msg == WM_DPICHANGED {
+                let new_dpi = (wparam & 0xFFFF) as u32;
+                if new_dpi > 0 {
+                    runtime().lock().unwrap().scale = (new_dpi as f32 / 96.0).clamp(0.75, 3.0);
+                }
+            }
             render_toolbar(hwnd, true);
             0
         }

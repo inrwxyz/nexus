@@ -31,8 +31,8 @@ android {
         applicationId = "com.inex.inexlink"
         minSdk = 26
         targetSdk = 34
-        versionCode = 12
-        versionName = "2.0.8"
+        versionCode = 13
+        versionName = "2.2.0"
     }
     signingConfigs {
         create("release") {
@@ -50,14 +50,15 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            if (System.getenv("NEXUS_REQUIRE_RELEASE_SIGNING") == "true" && !hasReleaseKeystore) {
-                throw GradleException("Missing Android release keystore credentials for release build.")
+            val wantsRelease = gradle.startParameter.taskNames.any {
+                it.contains("Release", ignoreCase = true)
             }
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            if ((wantsRelease || System.getenv("NEXUS_REQUIRE_RELEASE_SIGNING") == "true") && !hasReleaseKeystore) {
+                throw GradleException(
+                    "Missing Android release keystore credentials; refusing to silently debug-sign a release APK."
+                )
             }
+            signingConfig = if (hasReleaseKeystore) signingConfigs.getByName("release") else null
         }
     }
     compileOptions {

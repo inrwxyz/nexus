@@ -23,13 +23,13 @@ pub(super) fn draw_companion(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32
     }
 
     if let Some((sz, bits)) = st.comp_qr.clone() {
-        let panel = Rect::new(x - 10.0, y, w + 20.0, 212.0);
+        let panel = Rect::new(x - 10.0, y, w + 20.0, 246.0);
         d2d.fill_rounded(panel.x, panel.y, panel.w, panel.h, 2.0, t.surface_bg);
         d2d.stroke_rounded(panel.x, panel.y, panel.w, panel.h, 2.0, t.card_border, 1.0);
-        d2d.draw_qr(sz, &bits, panel.x + 14.0, panel.y + 12.0, 188.0);
-        d2d.draw_text("Scan with Inex Link Companion", panel.x + 218.0, panel.y + 74.0, panel.w - 238.0, 24.0, 13.5, t.accent, true, TextAlign::Left, true);
-        d2d.draw_wrapped_text("Keep PC and phone on the same local Wi-Fi network.", panel.x + 218.0, panel.y + 102.0, panel.w - 238.0, 40.0, 12.0, t.text_muted, false, TextAlign::Left);
-        y += 224.0;
+        d2d.draw_qr(sz, &bits, panel.x + 14.0, panel.y + 12.0, 222.0);
+        d2d.draw_text("Scan with Inex Link Companion", panel.x + 252.0, panel.y + 92.0, panel.w - 272.0, 24.0, 13.5, t.accent, true, TextAlign::Left, true);
+        d2d.draw_wrapped_text("Keep PC and phone on the same local Wi-Fi network.", panel.x + 252.0, panel.y + 120.0, panel.w - 272.0, 40.0, 12.0, t.text_muted, false, TextAlign::Left);
+        y += 258.0;
     } else if st.settings.companion.auth_token.is_some() {
         let panel = Rect::new(x - 10.0, y, w + 20.0, 86.0);
         d2d.fill_rounded(panel.x, panel.y, panel.w, panel.h, 2.0, t.surface_bg);
@@ -93,15 +93,15 @@ pub(super) fn draw_scrcpy(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w
 
     if let Some((sz, bits)) = st.mirror_qr.clone() {
         y += 8.0;
-        let panel = Rect::new(x - 10.0, y, w + 20.0, 212.0);
+        let panel = Rect::new(x - 10.0, y, w + 20.0, 246.0);
         d2d.fill_rounded(panel.x, panel.y, panel.w, panel.h, 2.0, t.surface_bg);
         d2d.stroke_rounded(panel.x, panel.y, panel.w, panel.h, 2.0, t.card_border, 1.0);
-        d2d.draw_qr(sz, &bits, panel.x + 14.0, panel.y + 12.0, 188.0);
-        d2d.draw_text("Wireless Debugging QR", panel.x + 218.0, panel.y + 62.0, panel.w - 310.0, 24.0, 13.5, t.accent, true, TextAlign::Left, true);
+        d2d.draw_qr(sz, &bits, panel.x + 14.0, panel.y + 12.0, 222.0);
+        d2d.draw_text("Wireless Debugging QR", panel.x + 252.0, panel.y + 78.0, panel.w - 344.0, 24.0, 13.5, t.accent, true, TextAlign::Left, true);
         let msg = if st.mirror_qr_msg.is_empty() { "Scan in Wireless debugging → Pair device with QR code" } else { &st.mirror_qr_msg };
-        d2d.draw_wrapped_text(msg, panel.x + 218.0, panel.y + 90.0, panel.w - 310.0, 48.0, 12.0, t.text_muted, false, TextAlign::Left);
-        draw_button(d2d, st, Rect::new(panel.x + panel.w - 78.0, panel.y + 93.0, 64.0, 26.0), "Cancel", BtnStyle::Neutral, HitAction::MirrorQrToggle);
-        y += 222.0;
+        d2d.draw_wrapped_text(msg, panel.x + 252.0, panel.y + 106.0, panel.w - 344.0, 48.0, 12.0, t.text_muted, false, TextAlign::Left);
+        draw_button(d2d, st, Rect::new(panel.x + panel.w - 78.0, panel.y + 110.0, 64.0, 26.0), "Cancel", BtnStyle::Neutral, HitAction::MirrorQrToggle);
+        y += 256.0;
     }
 
     y += 10.0;
