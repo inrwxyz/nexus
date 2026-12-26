@@ -1,7 +1,7 @@
 [package]
 name = "inex-link"
 version = "2.2.0"
-description = "Inex Link - Ambient Voice Automation"
+description = "Inex Link - Windows Desktop Assistant & Phone Companion"
 authors = ["inrwxyz"]
 edition = "2021"
 default-run = "inex-link"

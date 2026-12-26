@@ -7,7 +7,7 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 use crate::browser;
 use crate::safety;
-use crate::wake_word::{norm, strip_phrases};
+use crate::text_util::{norm, strip_phrases};
 use crate::window_mgr::list_windows;
 
 

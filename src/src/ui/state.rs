@@ -29,7 +29,6 @@ impl Rect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Home,
-    Voice,
     Commands,
     Search,
     Companion,
@@ -39,9 +38,8 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 8] = [
+    pub const ALL: [Tab; 7] = [
         Tab::Home,
-        Tab::Voice,
         Tab::Search,
         Tab::Companion,
         Tab::Scrcpy,
@@ -53,7 +51,6 @@ impl Tab {
     pub fn title(self) -> &'static str {
         match self {
             Tab::Home => "Home",
-            Tab::Voice => "Voice",
             Tab::Commands => "Commands",
             Tab::Search => "Circle to Search",
             Tab::Companion => "Phone Link",
@@ -95,6 +92,7 @@ pub enum HitAction {
     HomeStorageCheckup,
     HomeToggleToolbar,
     HomeToggleAutoHide,
+    HomeSetSubTab(u8),
     HomeLaunchShortcut(String),
     HomeRemoveShortcut(String),
     HomeOpenAddShortcut,
@@ -115,20 +113,11 @@ pub enum HitAction {
     HomeRemoveLink(usize),
     HomeCloseModal,
 
-    // Voice
-    ToggleMicMute,
-    ClearVoiceLog,
+    // Modules
     ToggleModule(&'static str),
-    SetWakeWord(&'static str),
-    ToggleVoiceAnim,
-    ToggleShowOnIsland,
 
     // Circle to Search
-    LaunchCircleSearch,
     StartHotkeyRecord,
-    SetCsAction(&'static str),
-    CycleCsLang,
-    SetCsTranslateMode(&'static str),
     SearchCycleBrowser,
 
     // Phone Link
@@ -190,7 +179,7 @@ impl Default for ScrcpyPrefs {
     fn default() -> Self {
         Self {
             max_size: 1920,
-            max_fps: 60,
+            max_fps: 0,
             bitrate_mbps: 8,
             turn_screen_off: false,
             audio_enabled: true,
@@ -254,7 +243,12 @@ impl ScrcpyPrefs {
             0 => "Original",
             _ => "1080p",
         };
-        format!("{res} · {}M · {} fps", self.bitrate_mbps, self.max_fps)
+        let fps = if self.max_fps == 0 {
+            "Default fps".to_string()
+        } else {
+            format!("{} fps", self.max_fps)
+        };
+        format!("{res} · {}M · {fps}", self.bitrate_mbps)
     }
 
     pub fn to_opts(&self, serial: Option<String>) -> crate::modules::scrcpy::StartOpts {
@@ -287,14 +281,6 @@ pub struct UiState {
     pub focus: TextFocus,
     pub home_pulse: f32,
     pub is_maximized: bool,
-
-    // Voice
-    pub mic_muted: bool,
-    pub mic_device: String,
-    pub voice_status: String,
-    pub voice_log: String,
-    pub mic_level_smooth: f32,
-    pub meter_bars: [f32; 12],
 
     // Commands
     pub cmd_search: String,
@@ -361,6 +347,7 @@ pub struct UiState {
     pub home_show_shortcut_modal: bool,
     pub home_show_link_modal: bool,
     pub home_show_app_modal: bool,
+    pub home_sub_tab: u8,
     pub home_app_modal_tab: u8,
     pub app_search_in: String,
     pub app_path_in: String,
@@ -385,14 +372,7 @@ impl UiState {
     pub fn new(settings: AuraSettings) -> Self {
         let theme = Theme::from_mode(&settings.theme_mode);
         let prefs = ScrcpyPrefs::from_json(&crate::modules::scrcpy::sc_load_prefs());
-        let mic_device = crate::voice::default_input_device_name()
-            .unwrap_or_else(|| "Default Windows microphone".to_string());
         let cs = crate::modules::circle_search::get_circle_search_status();
-        let wake_phrase = match settings.wake_word.as_str() {
-            "jarvis" => "Jarvis",
-            "nova" => "Hey Nova",
-            _ => "Hey Nexus",
-        };
         let mirror_pair_ip = settings
             .companion
             .last_phone_ip
@@ -412,13 +392,6 @@ impl UiState {
             focus: TextFocus::None,
             home_pulse: 0.0,
             is_maximized: false,
-
-            mic_muted: false,
-            mic_device,
-            voice_status: "Listening".to_string(),
-            voice_log: format!("Say \"{wake_phrase}\" followed by a command…"),
-            mic_level_smooth: 0.0,
-            meter_bars: [0.0; 12],
 
             cmd_search: String::new(),
 
@@ -477,6 +450,7 @@ impl UiState {
             home_show_shortcut_modal: false,
             home_show_link_modal: false,
             home_show_app_modal: false,
+            home_sub_tab: 0,
             home_app_modal_tab: 0,
             app_search_in: String::new(),
             app_path_in: String::new(),
@@ -509,14 +483,6 @@ impl UiState {
     pub fn refresh_theme(&mut self) {
         self.theme = Theme::from_mode(&self.settings.theme_mode);
     }
-
-    pub fn default_wake_phrase(&self) -> &'static str {
-        match self.settings.wake_word.as_str() {
-            "jarvis" => "Jarvis",
-            "nova" => "Hey Nova",
-            _ => "Hey Nexus",
-        }
-    }
 }
 
 #[cfg(test)]
@@ -529,7 +495,6 @@ mod tests {
             Tab::ALL,
             [
                 Tab::Home,
-                Tab::Voice,
                 Tab::Search,
                 Tab::Companion,
                 Tab::Scrcpy,

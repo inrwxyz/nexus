@@ -1,7 +1,7 @@
-//! Multi-command voice chain splitter and verb inheritance.
+//! Multi-command chain splitter and verb inheritance.
 
 use crate::app_launcher::App;
-use crate::wake_word::{find_word_phrase, norm};
+use crate::text_util::{find_word_phrase, norm};
 
 use super::parser::normalize_command;
 

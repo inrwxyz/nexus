@@ -316,7 +316,13 @@ fn sanitize_opts(opts: &StartOpts) -> (u16, u8, u32, u16, String, bool, bool) {
         1920 => 1920,
         _ => 0,
     };
-    let max_fps: u8 = if opts.max_fps >= 100 { 120 } else { 60 };
+    let max_fps: u8 = if opts.max_fps == 0 {
+        0
+    } else if opts.max_fps >= 100 {
+        120
+    } else {
+        60
+    };
     let bitrate_mbps = match opts.bitrate_mbps {
         4 => 4,
         16 => 16,
@@ -564,6 +570,25 @@ pub(super) async fn adb_out(adb: &AdbClient, args: &[&str]) -> String {
 mod tests {
     use super::*;
     use crate::settings::{AuraSettings, ModuleState};
+
+    #[test]
+    fn sanitize_opts_preserves_default_60_and_120_fps() {
+        let mk = |fps| StartOpts {
+            serial: None,
+            max_size: 1920,
+            max_fps: fps,
+            bitrate_mbps: 8,
+            stay_awake: false,
+            turn_screen_off: false,
+            audio_enabled: Some(true),
+            audio_buffer_ms: Some(120),
+            audio_codec: Some("opus".to_string()),
+            audio_dup: Some(false),
+        };
+        assert_eq!(sanitize_opts(&mk(0)).1, 0);
+        assert_eq!(sanitize_opts(&mk(60)).1, 60);
+        assert_eq!(sanitize_opts(&mk(120)).1, 120);
+    }
 
     #[test]
     fn disabled_scrcpy_gates_backend_and_resets_state() {

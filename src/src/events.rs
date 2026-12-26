@@ -1,7 +1,7 @@
 //! Lightweight lock-free event bus replacing Tauri's IPC event emitter.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
@@ -13,12 +13,6 @@ pub const WM_APP_REPAINT: u32 = WM_APP + 24;
 
 #[derive(Debug, Clone)]
 pub enum UiEvent {
-    Voice {
-        kind: String,
-        text: String,
-        status: String,
-    },
-    MicMuteChanged(bool),
     CompanionPairingChanged,
     ScrcpyStopped,
     UpdateAvailable(Box<crate::updater::UpdateCheck>),
@@ -27,7 +21,6 @@ pub enum UiEvent {
 }
 
 static UI_HWND: AtomicIsize = AtomicIsize::new(0);
-static MIC_LEVEL_BITS: AtomicU32 = AtomicU32::new(0);
 
 fn queue() -> &'static Mutex<VecDeque<UiEvent>> {
     static Q: OnceLock<Mutex<VecDeque<UiEvent>>> = OnceLock::new();
@@ -63,18 +56,6 @@ pub fn drain() -> Vec<UiEvent> {
     q.drain(..).collect()
 }
 
-pub fn emit_voice(kind: &str, text: impl Into<String>, status: &str) {
-    push(UiEvent::Voice {
-        kind: kind.to_string(),
-        text: text.into(),
-        status: status.to_string(),
-    });
-}
-
-pub fn emit_mic_mute(muted: bool) {
-    push(UiEvent::MicMuteChanged(muted));
-}
-
 pub fn emit_companion_pairing_changed() {
     push(UiEvent::CompanionPairingChanged);
 }
@@ -98,14 +79,4 @@ pub fn request_show_settings() {
             let _ = PostMessageW(hwnd as _, WM_APP_SHOW_SETTINGS, 0, 0);
         }
     }
-}
-
-pub fn set_mic_level(rms: f32) {
-    // Responsive curve mapping typical headset/desktop speech RMS (0.001..0.025) into 0..1.
-    let norm = ((rms - 0.0006).max(0.0) / 0.022).clamp(0.0, 1.0).powf(0.55);
-    MIC_LEVEL_BITS.store(norm.to_bits(), Ordering::Relaxed);
-}
-
-pub fn get_mic_level() -> f32 {
-    f32::from_bits(MIC_LEVEL_BITS.load(Ordering::Relaxed)).clamp(0.0, 1.0)
 }

@@ -175,7 +175,6 @@ pub fn start_server(settings_state: Arc<Mutex<AuraSettings>>) {
                             }
                             save_settings(&mut new_settings);
                             *state_clone.lock().unwrap() = new_settings.clone();
-                            crate::voice::set_listening_allowed(new_settings.module_should_run_now("voice"));
                             crate::modules::circle_search::sync_with_settings(&new_settings, true);
                             crate::modules::scrcpy::sync_with_settings(&new_settings);
                             let resp = format!(

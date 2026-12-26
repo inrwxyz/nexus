@@ -16,7 +16,7 @@ use windows_sys::Win32::System::Registry::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW};
 
 use crate::safety::url_allowed;
-use crate::wake_word::norm;
+use crate::text_util::norm;
 use crate::window_mgr::{list_windows, Win};
 
 pub use crate::browser_tabs::{classify_tab_action, execute_tab_action, BrowserTabAction};

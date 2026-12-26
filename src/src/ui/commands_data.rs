@@ -1,4 +1,4 @@
-//! Static voice command reference groups shown in the Commands tab.
+//! Static command reference groups shown in the Commands tab.
 
 pub struct CommandGroup {
     pub title: &'static str,

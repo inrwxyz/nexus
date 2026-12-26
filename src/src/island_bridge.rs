@@ -144,64 +144,6 @@ fn worker_loop(rx: Receiver<(String, bool)>) {
     }
 }
 
-/// Send a status update to Inex Island over the named pipe.
-/// Status states emitted: "wake", "level", "thinking", "done", "fail", "cancel".
-pub fn send_island_event(status: &str, text: Option<&str>) {
-    let now_ms = next_ts();
-    let seq = SEQ.fetch_add(1, Ordering::SeqCst);
-
-    let payload = serde_json::json!({
-        "event": "nexus_voice",
-        "status": status,
-        "text": text.unwrap_or(""),
-        "seq": seq,
-        "ts": now_ms
-    });
-
-    let json = match serde_json::to_string(&payload) {
-        Ok(j) => j,
-        Err(_) => return,
-    };
-
-    let tx = get_sender();
-    // Non-blocking try_send: if the queue is full, drop cleanly without delaying the voice pipeline
-    let _ = tx.try_send((json, false));
-}
-
-/// Live mic loudness 0..1 while the user is speaking (drives the Island listening bars).
-pub fn notify_level(level: f32) {
-    let now_ms = next_ts();
-    let seq = SEQ.fetch_add(1, Ordering::SeqCst);
-    let payload = serde_json::json!({
-        "event": "nexus_voice",
-        "status": "level",
-        "level": (level.clamp(0.0, 1.0) * 1000.0).round() / 1000.0,
-        "seq": seq,
-        "ts": now_ms
-    });
-    if let Ok(json) = serde_json::to_string(&payload) {
-        // Dropped silently when the queue is full: a missed bar update is harmless
-        let _ = get_sender().try_send((json, true));
-    }
-}
-
-pub fn notify_wake() {
-    send_island_event("wake", Some("Listening..."));
-}
-
-pub fn notify_thinking(command: Option<&str>) {
-    send_island_event("thinking", command);
-}
-
-/// Success -> "done" (check animation). Failure -> "fail" (cross animation, already handled by Island).
-pub fn notify_done(success: bool) {
-    if success {
-        send_island_event("done", Some("Success"));
-    } else {
-        send_island_event("fail", Some("Failed"));
-    }
-}
-
 /// Triggers Inex Island's timer with the given duration in seconds.
 /// Deliberately omits `status` so Island opens its Timer HUD without triggering the voice bio-HUD overlay.
 pub fn notify_timer(seconds: u32) {
@@ -232,26 +174,23 @@ pub fn notify_timer(seconds: u32) {
     }
 }
 
-pub fn notify_cancel() {
-    send_island_event("cancel", None);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_payload_generation() {
+    fn test_timer_payload_omits_status() {
         let seq = SEQ.load(Ordering::SeqCst);
         let payload = serde_json::json!({
             "event": "nexus_voice",
-            "status": "wake",
-            "text": "Listening...",
+            "action": "set_timer",
+            "seconds": 60,
+            "text": "Timer 1m",
             "seq": seq,
             "ts": 123456789u64
         });
-        assert_eq!(payload["event"], "nexus_voice");
-        assert_eq!(payload["status"], "wake");
+        assert_eq!(payload["action"], "set_timer");
+        assert!(payload.get("status").is_none());
     }
 
     #[test]

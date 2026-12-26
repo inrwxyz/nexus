@@ -8,11 +8,11 @@ use windows_sys::Win32::Graphics::Gdi::{
     ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, DispatchMessageW, GetWindowRect, KillTimer, PeekMessageW, PostQuitMessage,
-    SetTimer, TranslateMessage, MSG, PM_REMOVE,
+    DestroyWindow, DispatchMessageW, GetWindowRect, PeekMessageW, PostQuitMessage,
+    TranslateMessage, MSG, PM_REMOVE,
 };
 
-use super::{async_queue, AsyncMsg, WindowCtx, TIMER_VOICE_RESET};
+use super::{async_queue, AsyncMsg, WindowCtx};
 use crate::events::{self, UiEvent};
 use crate::modules::{circle_search, scrcpy};
 use crate::ui::render;
@@ -22,21 +22,6 @@ impl WindowCtx {
     pub(super) fn drain_events(&mut self) {
         for ev in events::drain() {
             match ev {
-                UiEvent::Voice { text, status, .. } => {
-                    self.st.voice_status = status.clone();
-                    self.st.voice_log = text;
-                    unsafe {
-                        if status == "Completed" || status == "Unknown" {
-                            let _ = SetTimer(self.hwnd as _, TIMER_VOICE_RESET, 4000, None);
-                        } else {
-                            let _ = KillTimer(self.hwnd as _, TIMER_VOICE_RESET);
-                        }
-                    }
-                }
-                UiEvent::MicMuteChanged(muted) => {
-                    self.st.mic_muted = muted;
-                    self.sync_anim_timer();
-                }
                 UiEvent::CompanionPairingChanged => {
                     self.st.settings = self.shared_settings.lock().unwrap().clone();
                     if self.st.settings.companion.auth_token.is_some() {
@@ -284,7 +269,6 @@ impl WindowCtx {
         let _ = std::fs::create_dir_all(dir);
         let shots = [
             (Tab::Home, "dark", "00_home.png"),
-            (Tab::Voice, "dark", "01_voice.png"),
             (Tab::Commands, "dark", "02_commands.png"),
             (Tab::Search, "dark", "03_circle_search.png"),
             (Tab::Companion, "dark", "04_phone_link.png"),

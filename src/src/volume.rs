@@ -1,5 +1,5 @@
 use crate::audio_native;
-use crate::wake_word::norm;
+use crate::text_util::norm;
 
 pub fn set_volume_percent(percent: u32) {
     audio_native::master(audio_native::Change::Set(percent.clamp(0, 100)));

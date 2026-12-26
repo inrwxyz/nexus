@@ -144,7 +144,7 @@ fn run_command(cmd: &str) -> bool {
     let mut aliases = crate::vocab::load_aliases();
     let mut apps = cached_apps();
     let _guard = AutoPick::on();
-    crate::executor::execute_command(cmd, &vocab, &mut apps, &mut aliases, None)
+    crate::executor::execute_command(cmd, &vocab, &mut apps, &mut aliases)
 }
 
 // ───────────────────────── pairing key / QR ─────────────────────────

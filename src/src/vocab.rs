@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use crate::wake_word::norm;
+use crate::text_util::norm;
 
 #[derive(Clone, Debug)]
 pub struct Vocab {

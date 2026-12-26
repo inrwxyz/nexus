@@ -9,9 +9,8 @@ use crate::input::scroll;
 use crate::modules;
 use crate::spotify::{launch_spotify, open_spotify_app};
 use crate::vocab::Vocab;
-use crate::voice;
 use crate::volume::handle_volume_command;
-use crate::wake_word::{norm, score};
+use crate::text_util::{norm, score};
 use crate::window_mgr::{
     close_app, list_windows, minimize_app, resolve, window_action, SC_MINIMIZE, WM_SYSCOMMAND,
 };
@@ -298,9 +297,8 @@ pub(crate) fn try_app_and_vocab_command(
     vocab: &Vocab,
     apps: &mut [App],
     aliases: &mut HashMap<String, String>,
-    voice_inst: Option<&voice::Voice>,
 ) -> bool {
-    if handle_file_explorer(lnorm, voice_inst) {
+    if handle_file_explorer(lnorm) {
         return true;
     }
 
@@ -390,7 +388,7 @@ pub(crate) fn try_app_and_vocab_command(
             let label = |i: usize| apps[i].name.clone();
             let sc = |q: &str, i: usize| score(q, &apps[i].name);
 
-            if let Some(i) = resolve(&p.target, apps.len(), &label, &sc, 0.75, aliases, voice_inst)
+            if let Some(i) = resolve(&p.target, apps.len(), &label, &sc, 0.75, aliases)
             {
                 if score(&q, &apps[i].name).max(score(&p.target, &apps[i].name)) < 0.70 {
                     println!(
@@ -420,7 +418,7 @@ pub(crate) fn try_app_and_vocab_command(
             };
             let sc = |q: &str, i: usize| score(q, &wins[i].exe).max(0.9 * score(q, &wins[i].title));
 
-            if let Some(i) = resolve(&p.target, wins.len(), &label, &sc, 0.68, aliases, voice_inst)
+            if let Some(i) = resolve(&p.target, wins.len(), &label, &sc, 0.68, aliases)
             {
                 println!("🪟 Executing {} on: {}", p.action, label(i));
                 window_action(&p.action, i, &wins);

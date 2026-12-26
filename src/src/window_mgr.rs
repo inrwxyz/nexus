@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::io::{self, Write};
 use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -14,9 +13,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SW_RESTORE, WM_CLOSE, WS_EX_TOOLWINDOW,
 };
 use crate::media_native;
+use crate::text_util::{ask, norm, pick, score};
 use crate::vocab::save_aliases;
-use crate::voice;
-use crate::wake_word::{ask, norm, pick, score};
 use crate::youtube::YT_SESSION;
 
 pub const WM_SYSCOMMAND: u32 = 0x0112;
@@ -230,8 +228,6 @@ pub fn resolve<F>(
     auto_thresh: f64,
 
     aliases: &mut HashMap<String, String>,
-
-    voice_inst: Option<&voice::Voice>,
 ) -> Option<usize>
 where
     F: Fn(usize) -> String,
@@ -294,7 +290,7 @@ where
         return Some(best.0);
     }
 
-    // 5. Truly ambiguous: show options and support VOICE choice!
+    // 5. Truly ambiguous: show options and ask in console.
 
     println!("\nI found {cand_count} possible matches for \"{target}\":");
 
@@ -302,99 +298,25 @@ where
         println!("  {}) {} ({:.0}%)", k + 1, name_of(idx), s * 100.0);
     }
 
-    let mut choice_idx = None;
-
-    if let Some(v) = voice_inst {
-        println!("🎤 Say 'number 1', 'number 2', or the name (or press Enter for #1):");
-
-        print!("\x07"); // System alert chime
-
-        io::stdout().flush().ok();
-
-        if let Ok(Some(heard)) = v.wait_for_utterance() {
-            let heard_text = norm(&heard.text);
-
-            println!("🗣️ Heard choice: \"{}\"", heard.text);
-
-            if heard_text.contains("one")
-                || heard_text.contains("1")
-                || heard_text.contains("first")
-                || heard_text.contains("number one")
-            {
-                choice_idx = Some(0);
-            } else if heard_text.contains("two")
-                || heard_text.contains("2")
-                || heard_text.contains("second")
-                || heard_text.contains("number two")
-            {
-                if cand_count >= 2 {
-                    choice_idx = Some(1);
-                }
-            } else if heard_text.contains("three")
-                || heard_text.contains("3")
-                || heard_text.contains("third")
-                || heard_text.contains("number three")
-            {
-                if cand_count >= 3 {
-                    choice_idx = Some(2);
-                }
-            } else if heard_text.contains("four") || heard_text.contains("4") {
-                if cand_count >= 4 {
-                    choice_idx = Some(3);
-                }
-            } else if heard_text.contains("five") || heard_text.contains("5") {
-                if cand_count >= 5 {
-                    choice_idx = Some(4);
-                }
-            } else {
-                if let Some((idx, s)) =
-                    pick(cand_count, |k| score(&heard_text, &name_of(ranked[k].0)))
-                {
-                    if s >= 0.55 {
-                        choice_idx = Some(idx);
-                    }
-                }
-            }
-        }
-    }
-
-    let choice = match choice_idx {
-        Some(c) => c,
-
-        None => {
-            let reply = ask("Which one? [1-5, Enter choice or 0 to cancel]: ");
-
-            let reply = reply.trim();
-
-            if reply.is_empty() || reply == "0" {
-                println!("Cancelled (no selection made).");
-
+    let reply = ask("Which one? [1-5, Enter choice or 0 to cancel]: ");
+    let reply = reply.trim();
+    let choice = if reply.is_empty() || reply == "0" {
+        println!("Cancelled (no selection made).");
+        return None;
+    } else {
+        match reply.parse::<usize>() {
+            Ok(c) if c >= 1 && c <= cand_count => c - 1,
+            _ => {
+                println!("Cancelled (invalid selection).");
                 return None;
-            } else {
-                match reply.parse::<usize>() {
-                    Ok(c) if c >= 1 && c <= cand_count => c - 1,
-
-                    _ => {
-                        println!("Cancelled (invalid selection).");
-
-                        return None;
-                    }
-                }
             }
         }
     };
 
     let picked_idx = ranked[choice].0;
-
-    // Only save to aliases if user explicitly picked by voice or console to avoid poisoning
-
-    if choice_idx.is_some() {
-        let picked_name = name_of(picked_idx);
-
-        aliases.insert(norm_target, picked_name);
-
-        save_aliases(aliases);
-    }
+    let picked_name = name_of(picked_idx);
+    aliases.insert(norm_target, picked_name);
+    save_aliases(aliases);
 
     Some(picked_idx)
 }

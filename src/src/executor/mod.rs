@@ -10,7 +10,6 @@ use std::collections::HashMap;
 
 use crate::app_launcher::App;
 use crate::vocab::Vocab;
-use crate::voice;
 use crate::window_mgr::is_app_open;
 
 pub use chain::build_command_chain;
@@ -68,7 +67,6 @@ pub fn execute_single_command(
     vocab: &Vocab,
     apps: &mut [App],
     aliases: &mut HashMap<String, String>,
-    voice_inst: Option<&voice::Voice>,
 ) -> bool {
     let line = raw_cmd.trim();
     if line.is_empty() {
@@ -106,7 +104,7 @@ pub fn execute_single_command(
         return ok;
     }
 
-    window_cmds::try_app_and_vocab_command(line, &lnorm, vocab, apps, aliases, voice_inst)
+    window_cmds::try_app_and_vocab_command(line, &lnorm, vocab, apps, aliases)
 }
 
 pub fn execute_command(
@@ -114,7 +112,6 @@ pub fn execute_command(
     vocab: &Vocab,
     apps: &mut [App],
     aliases: &mut HashMap<String, String>,
-    voice_inst: Option<&voice::Voice>,
 ) -> bool {
     let trimmed = line.trim();
     if trimmed.is_empty() {
@@ -145,7 +142,7 @@ pub fn execute_command(
             i += batch.consumed;
             continue;
         }
-        if execute_single_command(&commands[i], vocab, apps, aliases, voice_inst) {
+        if execute_single_command(&commands[i], vocab, apps, aliases) {
             any_ok = true;
         }
         i += 1;

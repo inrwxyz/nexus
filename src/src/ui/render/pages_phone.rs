@@ -97,12 +97,11 @@ pub(super) fn draw_scrcpy(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w
         d2d.fill_rounded(panel.x, panel.y, panel.w, panel.h, 2.0, t.surface_bg);
         d2d.stroke_rounded(panel.x, panel.y, panel.w, panel.h, 2.0, t.card_border, 1.0);
         d2d.draw_qr(sz, &bits, panel.x + 14.0, panel.y + 12.0, 222.0);
-        d2d.draw_text("Wireless Debugging QR", panel.x + 252.0, panel.y + 78.0, panel.w - 344.0, 24.0, 13.5, t.accent, true, TextAlign::Left, true);
+        d2d.draw_text("Wireless Debugging QR", panel.x + 252.0, panel.y + 78.0, panel.w - 270.0, 24.0, 13.5, t.accent, true, TextAlign::Left, true);
         let msg = if st.mirror_qr_msg.is_empty() { "Scan in Wireless debugging → Pair device with QR code" } else { &st.mirror_qr_msg };
         let msg_col = if st.mirror_qr_state == "error" { t.danger } else { t.text_muted };
-        d2d.draw_wrapped_text(msg, panel.x + 252.0, panel.y + 98.0, panel.w - 344.0, 56.0, 12.0, msg_col, false, TextAlign::Left);
-        d2d.draw_text("Camera not scanning? Use Pair code ▾ below.", panel.x + 252.0, panel.y + 158.0, panel.w - 344.0, 18.0, 10.6, t.text_dim, false, TextAlign::Left, true);
-        draw_button(d2d, st, Rect::new(panel.x + panel.w - 78.0, panel.y + 110.0, 64.0, 26.0), "Cancel", BtnStyle::Neutral, HitAction::MirrorQrToggle);
+        d2d.draw_wrapped_text(msg, panel.x + 252.0, panel.y + 102.0, panel.w - 270.0, 56.0, 12.0, msg_col, false, TextAlign::Left);
+        d2d.draw_text("Camera not scanning? Use Pair code ▾ below.", panel.x + 252.0, panel.y + 162.0, panel.w - 270.0, 18.0, 10.6, t.text_dim, false, TextAlign::Left, true);
         y += 256.0;
     }
 
@@ -151,7 +150,7 @@ pub(super) fn draw_scrcpy(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w
     d2d.draw_text("Connect & pair", x, row_y, 160.0, 38.0, 12.2, t.text_bright, false, TextAlign::Left, true);
     let ip_btn_r = Rect::new(x + w - 92.0, row_y + 6.5, 92.0, 25.0);
     let pair_tog_r = Rect::new(ip_btn_r.x - 98.0, row_y + 6.5, 92.0, 25.0);
-    let qr_btn_r = Rect::new(pair_tog_r.x - 84.0, row_y + 6.5, 78.0, 25.0);
+    let qr_btn_r = Rect::new(pair_tog_r.x - 98.0, row_y + 6.5, 92.0, 25.0);
     draw_button(
         d2d,
         st,
@@ -203,38 +202,40 @@ pub(super) fn draw_scrcpy(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w
         draw_button(d2d, st, conn_r, "Connect", BtnStyle::Accent, HitAction::MirrorConnectIp);
     }
 
-    y += 8.0;
-    y = draw_section_label(d2d, &t, x, y, "Stream");
+    y += 10.0;
+    y = draw_section_label(d2d, &t, x, y, "Video & Audio");
     let p = st.mirror_prefs.clone();
+    let seg_x = x + w - 234.0;
 
     let row_y = y;
-    y = draw_row_shell(d2d, st, x, y, w, 36.0, false);
-    d2d.draw_text("Resolution", x, row_y, 200.0, 36.0, 12.5, t.text_bright, false, TextAlign::Left, true);
-    draw_segmented_u16(d2d, st, Rect::new(x + w - 196.0, row_y + 6.0, 196.0, 24.0), &[(1280, "720p"), (1920, "1080p"), (0, "Original")], p.max_size, HitAction::MirrorSetRes);
+    y = draw_row_shell(d2d, st, x, y, w, 38.0, false);
+    d2d.draw_text("Resolution", x, row_y, 200.0, 38.0, 12.5, t.text_bright, false, TextAlign::Left, true);
+    draw_segmented_u16(d2d, st, Rect::new(seg_x, row_y + 7.0, 234.0, 24.0), &[(1280, "720p"), (1920, "1080p"), (0, "Original")], p.max_size, HitAction::MirrorSetRes);
 
     let row_y = y;
-    y = draw_row_shell(d2d, st, x, y, w, 36.0, false);
-    d2d.draw_text("Bitrate", x, row_y, 200.0, 36.0, 12.5, t.text_bright, false, TextAlign::Left, true);
-    draw_segmented_u32(d2d, st, Rect::new(x + w - 152.0, row_y + 6.0, 152.0, 24.0), &[(4, "4M"), (8, "8M"), (16, "16M")], p.bitrate_mbps, HitAction::MirrorSetBitrate);
+    y = draw_row_shell(d2d, st, x, y, w, 38.0, false);
+    d2d.draw_text("Bitrate", x, row_y, 200.0, 38.0, 12.5, t.text_bright, false, TextAlign::Left, true);
+    draw_segmented_u32(d2d, st, Rect::new(seg_x, row_y + 7.0, 234.0, 24.0), &[(4, "4M"), (8, "8M"), (16, "16M")], p.bitrate_mbps, HitAction::MirrorSetBitrate);
 
     let row_y = y;
-    y = draw_row_shell(d2d, st, x, y, w, 36.0, false);
-    d2d.draw_text("Frame rate", x, row_y, 200.0, 36.0, 12.5, t.text_bright, false, TextAlign::Left, true);
-    draw_segmented_u16(d2d, st, Rect::new(x + w - 116.0, row_y + 6.0, 116.0, 24.0), &[(60, "60"), (120, "120")], p.max_fps, HitAction::MirrorSetFps);
+    y = draw_row_shell(d2d, st, x, y, w, 38.0, false);
+    d2d.draw_text("Frame rate", x, row_y, 200.0, 38.0, 12.5, t.text_bright, false, TextAlign::Left, true);
+    draw_segmented_u16(d2d, st, Rect::new(seg_x, row_y + 7.0, 234.0, 24.0), &[(0, "Default"), (60, "60"), (120, "120")], p.max_fps, HitAction::MirrorSetFps);
 
+    let row_y = y;
+    y = draw_row_shell(d2d, st, x, y, w, 38.0, false);
+    d2d.draw_text("Audio buffer", x, row_y, 200.0, 38.0, 12.5, t.text_bright, false, TextAlign::Left, true);
+    draw_segmented_u16(d2d, st, Rect::new(seg_x, row_y + 7.0, 234.0, 24.0), &[(40, "40 ms"), (120, "120 ms"), (250, "250 ms")], p.audio_buffer_ms, HitAction::MirrorSetAudioBuf);
+
+    let row_y = y;
+    y = draw_row_shell(d2d, st, x, y, w, 38.0, false);
+    d2d.draw_text("Audio codec", x, row_y, 200.0, 38.0, 12.5, t.text_bright, false, TextAlign::Left, true);
+    draw_segmented_str(d2d, st, Rect::new(seg_x, row_y + 7.0, 234.0, 24.0), &[("auto", "Auto"), ("opus", "Opus"), ("aac", "AAC")], &p.audio_codec, HitAction::MirrorSetAudioCodec);
+
+    y += 10.0;
+    y = draw_section_label(d2d, &t, x, y, "Options");
     y = draw_switch_row(d2d, st, x, y, w, "Turn phone screen off", None, p.turn_screen_off, false, HitAction::MirrorToggleScreenOff);
     y = draw_switch_row(d2d, st, x, y, w, "Phone audio", None, p.audio_enabled, false, HitAction::MirrorToggleAudio);
-
-    let row_y = y;
-    y = draw_row_shell(d2d, st, x, y, w, 40.0, false);
-    d2d.draw_text("Audio buffer", x, row_y, 200.0, 40.0, 12.5, t.text_bright, false, TextAlign::Left, true);
-    draw_segmented_u16(d2d, st, Rect::new(x + w - 194.0, row_y + 8.0, 194.0, 24.0), &[(40, "40 ms"), (120, "120 ms"), (250, "250 ms")], p.audio_buffer_ms, HitAction::MirrorSetAudioBuf);
-
-    let row_y = y;
-    y = draw_row_shell(d2d, st, x, y, w, 40.0, false);
-    d2d.draw_text("Audio codec", x, row_y, 200.0, 40.0, 12.5, t.text_bright, false, TextAlign::Left, true);
-    draw_segmented_str(d2d, st, Rect::new(x + w - 164.0, row_y + 8.0, 164.0, 24.0), &[("auto", "Auto"), ("opus", "Opus"), ("aac", "AAC")], &p.audio_codec, HitAction::MirrorSetAudioCodec);
-
     y = draw_switch_row(d2d, st, x, y, w, "Also play on phone", None, p.audio_dup, false, HitAction::MirrorToggleAudioDup);
     y
 }

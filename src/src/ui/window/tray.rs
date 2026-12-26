@@ -1,6 +1,5 @@
 //! System tray icon, native tray menu, DWM window chrome, and tray-residency helpers.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::POINT;
@@ -20,12 +19,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use super::{to_wide, WindowCtx, TIMER_ANIM};
 use crate::events::WM_APP_TRAY;
 use crate::modules::scrcpy;
-use crate::ui::state::HitAction;
-use crate::MIC_MUTED;
 
 const TRAY_ID: u32 = 1;
 const MENU_SETTINGS: usize = 1001;
-const MENU_MUTE: usize = 1002;
 const MENU_QUIT: usize = 1003;
 
 pub fn hide_to_tray(hwnd: isize) {
@@ -118,15 +114,8 @@ impl WindowCtx {
                 return;
             }
             let s1 = to_wide("Inex Link Settings");
-            let mute_lbl = if MIC_MUTED.load(Ordering::SeqCst) {
-                "Unmute Microphone (Muted)"
-            } else {
-                "Mute Microphone"
-            };
-            let s2 = to_wide(mute_lbl);
             let s3 = to_wide("Quit Inex Link");
             AppendMenuW(menu, MF_STRING, MENU_SETTINGS, s1.as_ptr());
-            AppendMenuW(menu, MF_STRING, MENU_MUTE, s2.as_ptr());
             AppendMenuW(menu, MF_STRING, MENU_QUIT, s3.as_ptr());
 
             let mut pt = POINT { x: 0, y: 0 };
@@ -144,7 +133,6 @@ impl WindowCtx {
             DestroyMenu(menu);
             match cmd as usize {
                 MENU_SETTINGS => self.handle_show_from_tray(),
-                MENU_MUTE => self.handle_hit(HitAction::ToggleMicMute),
                 MENU_QUIT => {
                     scrcpy::sc_stop();
                     self.remove_tray_icon();
@@ -165,7 +153,7 @@ impl WindowCtx {
             nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
             nid.uCallbackMessage = WM_APP_TRAY;
             nid.hIcon = load_app_icon(16);
-            let tip = to_wide("Inex Link - Ambient Voice Automation");
+            let tip = to_wide("Inex Link - Desktop Assistant & Phone Companion");
             let copy_len = tip.len().min(nid.szTip.len());
             nid.szTip[..copy_len].copy_from_slice(&tip[..copy_len]);
             if Shell_NotifyIconW(NIM_ADD, &nid) != 0 {

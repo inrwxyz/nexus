@@ -7,7 +7,7 @@ use crate::browser;
 use crate::input::send_key;
 use crate::media_native;
 use crate::spotify::{is_sp_target, launch_spotify, open_spotify_app, sp_previous, SP_SESSION};
-use crate::wake_word::{find_word_phrase, norm, strip_phrases, url_encode};
+use crate::text_util::{find_word_phrase, norm, strip_phrases, url_encode};
 use crate::window_mgr::{close_app_by_name, list_windows};
 use crate::youtube::{
     is_yt_target, open_youtube, open_youtube_app, play_youtube, search_youtube, yt_in_window,

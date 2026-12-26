@@ -10,7 +10,6 @@ pub use tray::hide_to_tray;
 use tray::load_app_icon;
 
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -37,7 +36,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_THICKFRAME,
 };
 
-use crate::engine;
 use crate::events::{self, WM_APP_REPAINT, WM_APP_SHOW_SETTINGS, WM_APP_TRAY, WM_APP_UI_EVENT};
 use crate::modules::{circle_search, scrcpy};
 use crate::settings::{self, AuraSettings};
@@ -45,13 +43,10 @@ use crate::ui::d2d::D2d;
 use crate::ui::render;
 use crate::ui::state::{HitAction, Tab, TextFocus, UiState};
 use crate::updater;
-use crate::voice;
-use crate::MIC_MUTED;
 
 pub(super) const TIMER_ANIM: usize = 1;
 pub(super) const TIMER_TOAST: usize = 2;
 pub(super) const TIMER_QR_POLL: usize = 3;
-pub(super) const TIMER_VOICE_RESET: usize = 4;
 pub(super) const TIMER_HOME_STATS: usize = 5;
 pub(super) const TIMER_BOOST_SPIN: usize = 6;
 
@@ -145,11 +140,7 @@ impl WindowCtx {
     pub(super) fn sync_anim_timer(&self) {
         unsafe {
             let visible = IsWindowVisible(self.hwnd as _) != 0 && IsIconic(self.hwnd as _) == 0;
-            let need_anim = visible
-                && (self.st.home_pulse > 0.0
-                    || (self.st.tab == Tab::Voice
-                        && self.st.settings.module_enabled("voice")
-                        && !self.st.mic_muted));
+            let need_anim = visible && self.st.home_pulse > 0.0;
             if need_anim {
                 let _ = SetTimer(self.hwnd as _, TIMER_ANIM, 45, None);
             } else {
@@ -199,8 +190,6 @@ impl WindowCtx {
         settings::save_settings(&mut s);
         *self.shared_settings.lock().unwrap() = s.clone();
         self.st.settings = s.clone();
-        voice::set_listening_allowed(s.module_should_run_now("voice"));
-        engine::wake_voice_engine();
         circle_search::sync_with_settings(&s, true);
         scrcpy::sync_with_settings(&s);
         self.st.mirror_running = scrcpy::sc_active();
@@ -247,13 +236,10 @@ impl WindowCtx {
         settings::unlock_boot();
         if first_unlock {
             let cur = self.shared_settings.lock().unwrap().clone();
-            voice::set_listening_allowed(cur.module_should_run_now("voice"));
-            engine::wake_voice_engine();
             circle_search::sync_with_settings(&cur, true);
             scrcpy::sync_with_settings(&cur);
         }
         self.st.settings = self.shared_settings.lock().unwrap().clone();
-        self.st.mic_muted = MIC_MUTED.load(Ordering::SeqCst);
         self.st.mirror_running = scrcpy::sc_active();
         self.st.mirror_starting = scrcpy::sc_starting();
         self.st.is_maximized = unsafe { IsZoomed(self.hwnd as _) != 0 };
@@ -686,16 +672,6 @@ unsafe extern "system" fn main_wnd_proc(
                     ctx.st.home_pulse = (ctx.st.home_pulse - 0.14).max(0.0);
                     redraw = true;
                 }
-                if ctx.st.tab == Tab::Voice && ctx.st.settings.module_enabled("voice") && !ctx.st.mic_muted {
-                    let lvl = events::get_mic_level();
-                    ctx.st.mic_level_smooth = ctx.st.mic_level_smooth * 0.65 + lvl * 0.35;
-                    for i in 0..12 {
-                        let env = ((i as f32 + 0.5) / 12.0 * std::f32::consts::PI).sin();
-                        let target = ctx.st.mic_level_smooth * env;
-                        ctx.st.meter_bars[i] = ctx.st.meter_bars[i] * 0.6 + target * 0.4;
-                    }
-                    redraw = true;
-                }
                 if redraw {
                     ctx.invalidate();
                 } else {
@@ -706,12 +682,6 @@ unsafe extern "system" fn main_wnd_proc(
                 ctx.st.toast = None;
                 ctx.st.home_boost_note.clear();
                 ctx.st.home_disk_note.clear();
-                ctx.invalidate();
-            } else if wparam == TIMER_VOICE_RESET {
-                let _ = KillTimer(hwnd, TIMER_VOICE_RESET);
-                if ctx.st.voice_status == "Completed" || ctx.st.voice_status == "Unknown" {
-                    ctx.st.voice_status = "Listening".to_string();
-                }
                 ctx.invalidate();
             } else if wparam == TIMER_QR_POLL {
                 let (state, message) = scrcpy::sc_qr_status();

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::{BrowserKind, BrowserProfile};
-use crate::wake_word::{norm, score};
+use crate::text_util::{norm, score};
 
 fn strip_trailing_digits_key(key: &str) -> (&str, u32) {
     let mut split = key.len();

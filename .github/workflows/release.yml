@@ -67,8 +67,6 @@ jobs:
 
       - name: Build Release Binary & NSIS Installer
         shell: pwsh
-        env:
-          NEXUS_STT_KEY: ${{ secrets.NEXUS_STT_KEY }}
         run: |
           cargo build --release --manifest-path src/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -109,7 +107,8 @@ jobs:
           - Reorganized the `Home` dashboard with uniform buttons (`Clean`/`Checkup`, `+ Add` actions), 4-column `Shortcuts` and `Apps & Folders` grids (up to 12 pinned apps/folders with real Shell icons), and front-placed toggles for `Apps & Folders` and `Quick Links` (hiding controls and lists when off, with browser picker after `+ Add link`).
           - Upgraded the Edge Toolbar with true-color PNG icons, `18px` rounded open corners, rounded `Auto-hide` edge strip, single-layer Smart Search flyout, and the `54px` `Apps` Slim Rail flyout (`16px` corners, centered on the toolbar for 5+ apps, dismisses on outside click/right-click/`Esc`).
           - Fixed Screen Mirror single-window Start/Stop lifecycle, collapsed duplicate wireless ADB endpoints, enlarged pairing QR codes to pixel-snapped `188x188 px` modules, and added the Android SHA-256-verified `AppUpdater`.
-          - *Notice:* Voice speech-to-text uses Google's unofficial Chromium v2 speech endpoint, and Windows built-in OCR works best on light backgrounds (see README for details).
+          - Removed the desktop Voice section and Google Chromium v2 speech-to-text endpoint; all Phone Link commands continue to work unchanged.
+          - *Notice:* Windows built-in OCR works best on light backgrounds (see README for details).
           '@
           $notes = $notes.Replace('__TAG__', $tag).Replace('__VER__', $ver)
           gh release create $tag $setup InexLinkCompanion.apk --title "Inex Link $tag" --notes $notes

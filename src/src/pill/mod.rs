@@ -13,7 +13,6 @@ pub use win32::{compute_pill_origin, spawn_pill_window};
 #[derive(Clone, Debug, PartialEq)]
 pub enum PillState {
     Hidden,
-    Listening,
     Speech(String),
     Action(String, bool), // (command_text, success)
     Quit,
@@ -44,20 +43,6 @@ impl CornerPill {
                 wake: Condvar::new(),
             }),
         }
-    }
-
-    pub fn show_listening(&self) {
-        self.set(PillState::Listening);
-        let shared = self.shared.clone();
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(4200));
-            let mut s = shared.data.lock().unwrap();
-            if matches!(s.state, PillState::Listening) {
-                s.state = PillState::Hidden;
-                s.dirty = true;
-                shared.wake.notify_one();
-            }
-        });
     }
 
     pub fn show_speech(&self, text: &str) {

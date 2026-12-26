@@ -1,8 +1,6 @@
-use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::Command;
-use crate::wake_word::{norm, score};
-use crate::voice;
+use crate::text_util::{norm, score};
 
 
 #[derive(Clone, Debug)]
@@ -163,7 +161,7 @@ fn scan_dir(
     }
 }
 
-pub fn handle_file_explorer(cmd: &str, voice_inst: Option<&voice::Voice>) -> bool {
+pub fn handle_file_explorer(cmd: &str) -> bool {
     let norm_cmd = norm(cmd);
 
     // Never intercept CLOSE commands
@@ -351,7 +349,7 @@ pub fn handle_file_explorer(cmd: &str, voice_inst: Option<&voice::Voice>) -> boo
         return true;
     }
 
-    // Multiple found: show list and let user pick via voice
+    // Multiple found: list matches and open the top result.
 
     let count = items.len().min(5);
 
@@ -367,45 +365,7 @@ pub fn handle_file_explorer(cmd: &str, voice_inst: Option<&voice::Voice>) -> boo
         println!("  {}) {} {}", i + 1, kind, it.path.to_string_lossy());
     }
 
-    let mut choice_idx = None;
-
-    if let Some(v) = voice_inst {
-        println!("🎤 Say 'number 1', 'number 2', etc. (or press Enter for #1):");
-
-        print!("\x07");
-
-        io::stdout().flush().ok();
-
-        v.reset_buffers();
-
-        if let Ok(Some(heard)) = v.wait_for_utterance() {
-            let h = norm(&heard.text);
-
-            println!("🗣️  Choice: \"{}\"", heard.text);
-
-            if h.contains("one") || h.contains("1") || h.contains("first") {
-                choice_idx = Some(0);
-            } else if h.contains("two") || h.contains("2") || h.contains("second") {
-                if count >= 2 {
-                    choice_idx = Some(1);
-                }
-            } else if h.contains("three") || h.contains("3") || h.contains("third") {
-                if count >= 3 {
-                    choice_idx = Some(2);
-                }
-            } else if h.contains("four") || h.contains("4") {
-                if count >= 4 {
-                    choice_idx = Some(3);
-                }
-            } else if (h.contains("five") || h.contains("5")) && count >= 5 {
-                choice_idx = Some(4);
-            }
-        }
-    }
-
-    let choice = choice_idx.unwrap_or(0);
-
-    let chosen = &items[choice];
+    let chosen = &items[0];
 
     let p_str = chosen.path.to_string_lossy();
 

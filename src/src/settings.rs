@@ -27,7 +27,7 @@ fn default_true() -> bool {
     true
 }
 
-/// Per-module switches. Each module (voice, search) is independent.
+/// Per-module switches. Each module (search, companion, scrcpy) is independent.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModuleState {
     #[serde(default = "default_true")]
@@ -40,11 +40,10 @@ impl Default for ModuleState {
     }
 }
 
-pub const MODULE_KEYS: [&str; 4] = ["voice", "search", "companion", "scrcpy"];
+pub const MODULE_KEYS: [&str; 3] = ["search", "companion", "scrcpy"];
 
 fn default_modules() -> HashMap<String, ModuleState> {
     let mut map = HashMap::new();
-    map.insert("voice".to_string(), ModuleState { enabled: false });
     map.insert("search".to_string(), ModuleState { enabled: true });
     map.insert("companion".to_string(), ModuleState { enabled: true });
     map.insert("scrcpy".to_string(), ModuleState { enabled: false });
@@ -226,15 +225,10 @@ impl Default for HomeConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AuraSettings {
-    pub wake_word: String,
     #[serde(default = "default_theme_mode")]
     pub theme_mode: String,
     #[serde(default = "default_true")]
-    pub voice_animations: bool,
-    #[serde(default = "default_true")]
     pub island_animations: bool,
-    #[serde(default)]
-    pub show_on_island: bool,
     pub launch_at_login: bool,
     pub auto_updater: bool,
     #[serde(default = "default_modules")]
@@ -262,7 +256,7 @@ impl AuraSettings {
         true
     }
 
-    /// Unified runtime gate shared across all modules (`voice`, `search`).
+    /// Unified runtime gate shared across modules (`search`, `companion`, `scrcpy`).
     /// On Windows `--silent` boot before manual user interaction, enabled modules run when
     /// master `launch_at_login` is enabled.
     pub fn module_should_run_now(&self, key: &str) -> bool {
@@ -296,12 +290,8 @@ impl AuraSettings {
         if self.companion.sensitivity <= 0.1 || self.companion.sensitivity > 5.0 {
             self.companion.sensitivity = default_sensitivity();
         }
-        self.wake_word = crate::wake_word::canonical_wake_word(&self.wake_word).to_string();
         if !matches!(self.theme_mode.as_str(), "dark" | "light" | "system") {
             self.theme_mode = default_theme_mode();
-        }
-        if !self.island_animations {
-            self.show_on_island = false;
         }
         // Normalize Home shortcuts (unique valid built-in IDs, max 5)
         let mut clean_sc = Vec::new();
@@ -382,11 +372,8 @@ impl AuraSettings {
 impl Default for AuraSettings {
     fn default() -> Self {
         Self {
-            wake_word: "nexus".to_string(),
             theme_mode: default_theme_mode(),
-            voice_animations: true,
             island_animations: true,
-            show_on_island: false,
             launch_at_login: false,
             auto_updater: true,
             modules: default_modules(),
@@ -567,10 +554,9 @@ mod tests {
         s.launch_at_login = true;
         s.normalize();
 
-        // At PC boot with master launch_at_login enabled: default-enabled sections run, voice/scrcpy stay off
+        // At PC boot with master launch_at_login enabled: default-enabled sections run, scrcpy stays off
         assert!(s.module_should_run_now_with("search", true, false));
         assert!(s.module_should_run_now_with("companion", true, false));
-        assert!(!s.module_should_run_now_with("voice", true, false));
         assert!(!s.module_should_run_now_with("scrcpy", true, false));
 
         // Disabling a section blocks its startup both at boot and after unlock
@@ -578,10 +564,6 @@ mod tests {
         assert!(!s.module_should_run_now_with("search", true, false));
         assert!(!s.module_should_run_now_with("search", false, false));
         assert!(!s.module_should_run_now_with("search", true, true));
-
-        // Enabling voice manually allows it to run
-        s.modules.get_mut("voice").unwrap().enabled = true;
-        assert!(s.module_should_run_now_with("voice", true, true));
 
         assert_eq!(s.circle_search.translate_mode, "in_place");
         s.circle_search.translate_mode = "invalid_mode".to_string();
@@ -600,7 +582,7 @@ mod tests {
         existing.companion.pairing_code = Some("123456".to_string());
 
         let mut incoming = AuraSettings {
-            voice_animations: false,
+            island_animations: false,
             ..Default::default()
         };
         incoming.preserve_companion_secrets(&existing);
@@ -609,7 +591,7 @@ mod tests {
         assert_eq!(incoming.companion.auth_token.as_deref(), Some("secret-token"));
         assert_eq!(incoming.companion.paired_device.as_deref(), Some("Demo Phone"));
         assert_eq!(incoming.companion.pairing_code.as_deref(), Some("123456"));
-        assert!(!incoming.voice_animations);
+        assert!(!incoming.island_animations);
     }
 
     #[test]
@@ -654,18 +636,12 @@ mod tests {
         parsed.normalize();
         assert!(!parsed.modules.contains_key("gamepad"));
         assert!(!parsed.modules.contains_key("ai"));
-        assert_eq!(parsed.wake_word, "nexus");
-        assert_eq!(parsed.modules.len(), 4);
+        assert!(!parsed.modules.contains_key("voice"));
+        assert_eq!(parsed.modules.len(), 3);
         assert!(parsed.module_enabled("companion"));
         assert!(parsed.island_animations);
         assert!(parsed.companion.keyboard_relay);
         assert!(parsed.companion.island_animation);
-
-        // Master island_animations=false must clear voice show_on_island so pill runs cleanly.
-        parsed.island_animations = false;
-        parsed.show_on_island = true;
-        parsed.normalize();
-        assert!(!parsed.show_on_island);
     }
 
     #[test]

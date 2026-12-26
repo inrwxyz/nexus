@@ -1,7 +1,7 @@
 //! Command normalization, vocabulary action parsing, and timer duration parsing.
 
 use crate::vocab::Vocab;
-use crate::wake_word::norm;
+use crate::text_util::norm;
 
 #[derive(Clone, Debug)]
 pub struct Parsed {
@@ -83,20 +83,8 @@ pub(crate) fn normalize_command(raw_cmd: &str) -> String {
 
     let mut lnorm = norm(line);
 
-    // Strip embedded/trailing wake phrases and common STT typos.
+    // Normalize common app/media typos.
     for (pat, repl) in [
-        ("hey nexus", " "),
-        ("ok nexus", " "),
-        ("okay nexus", " "),
-        ("okey nexus", " "),
-        ("hey jarvis", " "),
-        ("ok jarvis", " "),
-        ("okay jarvis", " "),
-        ("okey jarvis", " "),
-        ("hey nova", " "),
-        ("ok nova", " "),
-        ("okay nova", " "),
-        ("okey nova", " "),
         ("spotyfi", "spotify"),
         ("spottify", "spotify"),
         ("spotfy", "spotify"),

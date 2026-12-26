@@ -1,15 +1,12 @@
 use windows::core::Interface;
-use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
     eConsole, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDevice,
-    IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, PKEY_AudioEndpoint_FormFactor,
+    IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
 };
-use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ,
+    CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
-use windows::Win32::System::Variant::VT_UI4;
-use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -126,55 +123,6 @@ pub fn app(targets: &[&str], ch: Change) -> bool {
             }
         }
     }
-}
-
-/// Returns `Some(effective_speaker_bleed)` (`0.0..=1.0`) when Windows default render output
-/// is unmuted external speakers actively emitting audible sound, or `None` for headphones,
-/// headsets, unknown endpoints, or quiet output.
-/// Queried on demand with zero background threads or polling loops.
-pub fn screen_speaker_bleed() -> Option<f32> {
-    unsafe {
-        let run = || -> windows::core::Result<Option<f32>> {
-            let dev = device()?;
-            if !endpoint_is_external_speaker(&dev) {
-                return Ok(None);
-            }
-            let meter: IAudioMeterInformation = dev.Activate(CLSCTX_ALL, None)?;
-            let peak = meter.GetPeakValue()?;
-            if peak <= 0.08 {
-                return Ok(None);
-            }
-            let vol: IAudioEndpointVolume = dev.Activate(CLSCTX_ALL, None)?;
-            if vol.GetMute()?.as_bool() {
-                return Ok(None);
-            }
-            let master = vol.GetMasterVolumeLevelScalar()?.clamp(0.0, 1.0);
-            let bleed = (peak * master).clamp(0.0, 1.0);
-            if bleed > 0.06 {
-                Ok(Some(bleed))
-            } else {
-                Ok(None)
-            }
-        };
-        run().ok().flatten()
-    }
-}
-
-unsafe fn endpoint_is_external_speaker(dev: &IMMDevice) -> bool {
-    let Ok(props): windows::core::Result<IPropertyStore> = dev.OpenPropertyStore(STGM_READ) else {
-        return false;
-    };
-    let Ok(mut val) = props.GetValue(&PKEY_AudioEndpoint_FormFactor) else {
-        return false;
-    };
-    let form_factor = if val.Anonymous.Anonymous.vt == VT_UI4 {
-        Some(val.Anonymous.Anonymous.Anonymous.ulVal)
-    } else {
-        None
-    };
-    let _ = PropVariantClear(&mut val);
-    // Windows EndpointFormFactor: Speakers = 1, Headphones = 3, Microphone = 4, Headset = 5, Handset = 6
-    !matches!(form_factor, None | Some(3..=6))
 }
 
 /// (exe name, volume 0..1, muted) for every active session on the default device.

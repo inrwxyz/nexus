@@ -8,7 +8,7 @@ mod widgets;
 use crate::ui::d2d::{D2d, TextAlign};
 use crate::ui::state::{HitAction, Rect, Tab, TextFocus, UiState, BOT_BAR_H, TOP_BAR_H};
 use crate::ui::theme::Rgba;
-use widgets::{draw_button, draw_input, draw_micro_switch, draw_switch, BtnStyle};
+use widgets::{draw_button, draw_input, BtnStyle};
 
 pub fn draw(d2d: &mut D2d, st: &mut UiState, win_w: f32, win_h: f32) {
     st.hits.clear();
@@ -41,7 +41,6 @@ pub fn draw(d2d: &mut D2d, st: &mut UiState, win_w: f32, win_h: f32) {
     let start_y = list_top - st.scroll_y;
     let end_y = match st.tab {
         Tab::Home => home::draw_home(d2d, st, pad_x, start_y, inner_w),
-        Tab::Voice => pages_core::draw_voice(d2d, st, pad_x, start_y, inner_w),
         Tab::Commands => pages_core::draw_commands(d2d, st, pad_x, start_y, inner_w),
         Tab::Search => pages_core::draw_search(d2d, st, pad_x, start_y, inner_w),
         Tab::Companion => pages_phone::draw_companion(d2d, st, pad_x, start_y, inner_w),
@@ -86,29 +85,9 @@ pub fn draw(d2d: &mut D2d, st: &mut UiState, win_w: f32, win_h: f32) {
         d2d.draw_text(&msg, tx, ty, tw, 28.0, 11.5, t.text_bright, false, TextAlign::Center, true);
     }
 
-    draw_topbar_tooltip(d2d, st, win_w);
     d2d.stroke_rect(0.0, 0.0, win_w, win_h, t.outer_border, 1.0);
 
     let _ = d2d.end();
-}
-
-fn draw_topbar_tooltip(d2d: &mut D2d, st: &UiState, win_w: f32) {
-    let t = &st.theme;
-    let mut x = 6.0;
-    for tab in Tab::ALL {
-        let r = Rect::new(x, 4.0, 32.0, 28.0);
-        if st.is_hovered(r) {
-            let lbl = tab.title();
-            let tw = (d2d.measure_text_w(lbl, 11.0, false) + 16.0).max(48.0);
-            let tx = (r.x + (r.w - tw) * 0.5).clamp(6.0, (win_w - tw - 6.0).max(6.0));
-            let ty = TOP_BAR_H + 4.0;
-            d2d.fill_rounded(tx, ty, tw, 22.0, 2.0, t.toast_bg);
-            d2d.stroke_rounded(tx, ty, tw, 22.0, 2.0, t.outer_border, 1.0);
-            d2d.draw_text(lbl, tx, ty, tw, 22.0, 11.0, t.text_bright, false, TextAlign::Center, true);
-            break;
-        }
-        x += 35.0;
-    }
 }
 
 fn draw_topbar(d2d: &mut D2d, st: &mut UiState, win_w: f32) {
@@ -193,12 +172,6 @@ fn draw_tab_icon(d2d: &D2d, tab: Tab, cx: f32, cy: f32, col: Rgba) {
                 col,
                 sw,
             );
-        }
-        Tab::Voice => {
-            d2d.stroke_rounded(cx - 2.3, cy - 6.6, 4.6, 8.2, 2.3, col, sw);
-            d2d.stroke_arc((cx - 4.8, cy - 1.2), (cx + 4.8, cy - 1.2), 4.8, 4.8, false, false, col, sw);
-            d2d.draw_line(cx, cy + 3.6, cx, cy + 6.4, col, sw);
-            d2d.draw_line(cx - 2.5, cy + 6.4, cx + 2.5, cy + 6.4, col, sw);
         }
         Tab::Search => {
             let o = 6.2;
@@ -291,16 +264,7 @@ fn draw_page_header(d2d: &mut D2d, st: &mut UiState, x: f32, y: f32, w: f32) {
     d2d.draw_text(title, x, y, tw + 6.0, 28.0, 17.0, t.text_bright, true, TextAlign::Left, true);
 
     let sub = match st.tab {
-        Tab::Home => "PC cleanup, quick shortcuts & edge toolbar".to_string(),
-        Tab::Voice => {
-            if !st.settings.module_enabled("voice") {
-                "Disabled".to_string()
-            } else if st.mic_muted {
-                "Muted".to_string()
-            } else {
-                format!("Listening · \"{}\"", st.default_wake_phrase())
-            }
-        }
+        Tab::Home => "System memory, cleanup & edge toolbar".to_string(),
         Tab::Commands => "English & Banglish".to_string(),
         Tab::Search => {
             if !st.settings.module_enabled("search") {
@@ -346,23 +310,6 @@ fn draw_page_header(d2d: &mut D2d, st: &mut UiState, x: f32, y: f32, w: f32) {
     }
 
     match st.tab {
-        Tab::Home => {
-            let tb_on = st.settings.circle_search.on_screen_trigger;
-            let sw_r = Rect::new(x + w + 10.0 - 32.0, y + 6.5, 32.0, 16.0);
-            draw_switch(d2d, &t, sw_r, tb_on);
-            st.push_hit(Rect::new(sw_r.x - 52.0, y + 2.0, 88.0, 25.0), HitAction::HomeToggleToolbar);
-            d2d.draw_text("Toolbar", sw_r.x - 52.0, y + 2.0, 46.0, 25.0, 11.5, t.text_bright, false, TextAlign::Right, true);
-            if tb_on {
-                let sep_x = sw_r.x - 62.0;
-                d2d.draw_line(sep_x, y + 7.0, sep_x, y + 22.0, t.divider, 1.0);
-                let ah_on = st.settings.home.toolbar_auto_hide;
-                let ah_sw = Rect::new(sep_x - 10.0 - 22.0, y + 9.0, 22.0, 11.0);
-                draw_micro_switch(d2d, &t, ah_sw, ah_on);
-                let lbl_w = 54.0;
-                d2d.draw_text("Auto-hide", ah_sw.x - lbl_w - 5.0, y + 4.0, lbl_w, 21.0, 10.2, t.text_dim, false, TextAlign::Right, true);
-                st.push_hit(Rect::new(ah_sw.x - lbl_w - 8.0, y + 4.0, lbl_w + 32.0, 21.0), HitAction::HomeToggleAutoHide);
-            }
-        }
         Tab::Commands => {
             let sr = Rect::new(x + w - 176.0, y + 2.0, 176.0, 25.0);
             draw_input(d2d, st, sr, &st.cmd_search.clone(), "Search commands…", st.focus == TextFocus::CmdSearch, HitAction::FocusInput(TextFocus::CmdSearch));
@@ -371,10 +318,6 @@ fn draw_page_header(d2d: &mut D2d, st: &mut UiState, x: f32, y: f32, w: f32) {
                 d2d.draw_text("×", cr.x, cr.y, cr.w, cr.h, 13.0, if st.is_hovered(cr) { t.text_bright } else { t.text_dim }, false, TextAlign::Center, true);
                 st.push_hit(cr, HitAction::ClearCmdSearch);
             }
-        }
-        Tab::Search => {
-            let br = Rect::new(x + w - 74.0, y + 2.0, 74.0, 25.0);
-            draw_button(d2d, st, br, "Launch", BtnStyle::Accent, HitAction::LaunchCircleSearch);
         }
         Tab::Companion => {
             if st.settings.companion.auth_token.is_none() {

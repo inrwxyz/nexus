@@ -133,13 +133,15 @@ impl MirrorServerManager {
             "log_level=info".to_string(),
             format!("video_bit_rate={}", params.bit_rate),
             format!("max_size={}", params.max_size),
-            format!("max_fps={}", params.max_fps),
             "video_codec=h264".to_string(),
             format!("audio={}", params.audio),
             format!("control={}", params.control),
             "tunnel_forward=true".to_string(),
             "cleanup=true".to_string(),
         ];
+        if params.max_fps > 0 {
+            args.push(format!("max_fps={}", params.max_fps));
+        }
 
         if params.audio {
             args.push(format!("audio_codec={}", params.audio_codec));

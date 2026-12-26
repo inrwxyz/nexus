@@ -104,7 +104,7 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-fn draw_bars(c: &mut Canvas, cx: f32, cy: f32, t: f32, age: f32, energetic: bool, vis: f32) {
+fn draw_bars(c: &mut Canvas, cx: f32, cy: f32, t: f32, age: f32, vis: f32) {
     let n = 5;
     let gap = 4.9;
     let w = 2.8;
@@ -112,14 +112,11 @@ fn draw_bars(c: &mut Canvas, cx: f32, cy: f32, t: f32, age: f32, energetic: bool
     for i in 0..n {
         let fi = i as f32;
         let x = cx + (fi - (n as f32 - 1.0) / 2.0) * gap;
-        let h = if energetic {
-            5.0 + 11.0
+        let h = (5.0
+            + 11.0
                 * ramp
-                * ((t * 7.5 + fi * 1.9).sin().abs() * (0.65 + 0.35 * (t * 2.1 + fi * 0.8).sin()))
-        } else {
-            4.5 + 6.0 * ((t * 3.0 + fi * 0.85).sin() * 0.5 + 0.5)
-        };
-        let h = h.min(19.0);
+                * ((t * 7.5 + fi * 1.9).sin().abs() * (0.65 + 0.35 * (t * 2.1 + fi * 0.8).sin())))
+            .min(19.0);
         let (hx, hy) = (w / 2.0, h / 2.0);
         c.paint(
             (x - hx - 1.0, cy - hy - 1.0, x + hx + 1.0, cy + hy + 1.0),
@@ -170,7 +167,6 @@ fn draw_badge(c: &mut Canvas, cx: f32, cy: f32, ok: bool, age: f32, vis: f32) {
 
 pub(crate) fn label_for(state: &PillState) -> (String, f32) {
     match state {
-        PillState::Listening => ("Listening".to_string(), 0.85),
         PillState::Speech(t) => (t.trim().chars().take(140).collect(), 1.0),
         PillState::Action(c, true) => (c.trim().chars().take(140).collect(), 1.0),
         PillState::Action(_, false) => ("Unknown command".to_string(), 1.0),
@@ -240,8 +236,7 @@ pub(crate) fn render_frame(
 
     let icx = left + ICON_CX;
     match state {
-        PillState::Listening => draw_bars(c, icx, cy, t, age, false, cvis),
-        PillState::Speech(_) => draw_bars(c, icx, cy, t, age, true, cvis),
+        PillState::Speech(_) => draw_bars(c, icx, cy, t, age, cvis),
         PillState::Action(_, ok) => draw_badge(c, icx, cy, *ok, age, cvis),
         PillState::Hidden | PillState::Quit => {}
     }

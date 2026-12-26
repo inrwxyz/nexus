@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::browser::{default_system_browser, is_browser_stem, is_picker_window_title, launch_browser_with_profile, BrowserKind};
 use crate::trackpad::press_combo;
-use crate::wake_word::norm;
+use crate::text_util::norm;
 use crate::window_mgr::list_windows;
 
 #[cfg(target_os = "windows")]

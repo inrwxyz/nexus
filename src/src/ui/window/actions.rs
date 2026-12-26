@@ -1,6 +1,5 @@
 //! Hit-action handlers and native popup menus for the main Nexus window.
 
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::POINT;
@@ -16,14 +15,11 @@ use super::{
     TIMER_BOOST_SPIN, TIMER_QR_POLL,
 };
 use crate::companion;
-use crate::events;
 use crate::island_bridge;
-use crate::modules::{circle_search, scrcpy};
+use crate::modules::scrcpy;
 use crate::settings::AuraSettings;
-use crate::ui::commands_data::TARGET_LANGS;
 use crate::ui::state::{HitAction, Rect, Tab, TextFocus};
 use crate::updater;
-use crate::MIC_MUTED;
 
 impl WindowCtx {
     pub(super) fn handle_hit(&mut self, action: HitAction) {
@@ -41,8 +37,6 @@ impl WindowCtx {
                 if tab == Tab::Home {
                     self.refresh_home_stats(true);
                     self.ensure_favicons_requested();
-                } else if tab == Tab::Voice {
-                    self.st.home_pulse = 1.0;
                 } else if tab == Tab::Scrcpy {
                     self.st.mirror_running = scrcpy::sc_active();
                     self.st.mirror_starting = scrcpy::sc_starting();
@@ -110,6 +104,10 @@ impl WindowCtx {
             HitAction::HomeToggleAutoHide => {
                 self.st.settings.home.toolbar_auto_hide = !self.st.settings.home.toolbar_auto_hide;
                 self.persist_settings();
+            }
+            HitAction::HomeSetSubTab(idx) => {
+                self.st.home_sub_tab = idx.min(2);
+                self.st.apps_grid_scroll = 0.0;
             }
             HitAction::HomeLaunchShortcut(id) => {
                 if id == "bing" {
@@ -327,16 +325,6 @@ impl WindowCtx {
                 self.st.cmd_search.clear();
                 self.st.focus = TextFocus::CmdSearch;
             }
-            HitAction::ToggleMicMute => {
-                let next = !MIC_MUTED.load(Ordering::SeqCst);
-                MIC_MUTED.store(next, Ordering::SeqCst);
-                self.st.mic_muted = next;
-                events::emit_mic_mute(next);
-                self.sync_anim_timer();
-            }
-            HitAction::ClearVoiceLog => {
-                self.st.voice_log = format!("Cleared · say \"{}\" to begin…", self.st.default_wake_phrase());
-            }
             HitAction::ToggleModule(key) => {
                 let cur = self.st.settings.module_enabled(key);
                 self.st.settings.modules.entry(key.to_string()).or_default().enabled = !cur;
@@ -344,37 +332,6 @@ impl WindowCtx {
                 if key == "scrcpy" && !cur {
                     self.refresh_devices();
                 }
-            }
-            HitAction::SetWakeWord(w) => {
-                self.st.settings.wake_word = w.to_string();
-                if self.st.voice_log.starts_with("Say \"") || self.st.voice_log.starts_with("Cleared · say \"") {
-                    let phrase = self.st.default_wake_phrase();
-                    self.st.voice_log = format!("Say \"{phrase}\" followed by a command…");
-                }
-                self.persist_settings();
-            }
-            HitAction::ToggleVoiceAnim => {
-                self.st.settings.voice_animations = !self.st.settings.voice_animations;
-                self.persist_settings();
-            }
-            HitAction::ToggleShowOnIsland => {
-                let want = !self.st.settings.show_on_island;
-                if want && !island_bridge::is_inex_island_installed() {
-                    self.show_toast("Inex Island is not installed");
-                    return;
-                }
-                if want {
-                    self.st.settings.island_animations = true;
-                }
-                self.st.settings.show_on_island = want;
-                self.persist_settings();
-            }
-            HitAction::LaunchCircleSearch => {
-                if !self.st.settings.module_enabled("search") {
-                    self.show_toast("Enable Circle to Search first");
-                    return;
-                }
-                let _ = circle_search::trigger_circle_search();
             }
             HitAction::StartHotkeyRecord => {
                 self.st.focus = TextFocus::None;
@@ -384,19 +341,6 @@ impl WindowCtx {
                     self.st.recording_hotkey = true;
                     let _ = crate::modules::circle_search::set_hotkey_paused(true);
                 }
-            }
-            HitAction::SetCsAction(a) => {
-                self.st.settings.circle_search.default_action = a.to_string();
-                self.persist_settings();
-            }
-            HitAction::CycleCsLang => {
-                let idx = TARGET_LANGS.iter().position(|(c, _)| *c == self.st.settings.circle_search.target_lang).unwrap_or(0);
-                self.st.settings.circle_search.target_lang = TARGET_LANGS[(idx + 1) % TARGET_LANGS.len()].0.to_string();
-                self.persist_settings();
-            }
-            HitAction::SetCsTranslateMode(m) => {
-                self.st.settings.circle_search.translate_mode = m.to_string();
-                self.persist_settings();
             }
             HitAction::ToggleCompanionQr => {
                 if self.st.comp_qr.is_some() {
@@ -610,9 +554,6 @@ impl WindowCtx {
                     return;
                 }
                 self.st.settings.island_animations = want;
-                if !want {
-                    self.st.settings.show_on_island = false;
-                }
                 self.persist_settings();
             }
             HitAction::ResetApp => {

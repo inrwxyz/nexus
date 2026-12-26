@@ -236,16 +236,6 @@ pub(super) fn draw_switch(d2d: &D2d, t: &Theme, r: Rect, on: bool) {
     d2d.fill_rounded(kx, r.y + pad, kh, kh, kh * 0.5, if on { t.sw_knob_on } else { t.sw_knob_off });
 }
 
-/// Subordinate micro pill switch (22x11px) used for compact secondary toggles like Auto-hide.
-pub(super) fn draw_micro_switch(d2d: &D2d, t: &Theme, r: Rect, on: bool) {
-    let track = if on { Rgba::rgb(14, 165, 233) } else { t.sw_off };
-    d2d.fill_rounded(r.x, r.y, r.w, r.h, r.h * 0.5, track);
-    let pad = 1.5;
-    let kh = (r.h - pad * 2.0).max(6.0);
-    let kx = if on { r.x + r.w - kh - pad } else { r.x + pad };
-    d2d.fill_rounded(kx, r.y + pad, kh, kh, kh * 0.5, Rgba::rgb(255, 255, 255));
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_switch_row(
     d2d: &mut D2d,

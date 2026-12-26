@@ -17,67 +17,37 @@ pub(super) fn draw_app_icon(d2d: &mut D2d, st: &mut UiState, path: &str, is_fold
     draw_ui_icon(d2d, st, fallback, cx, cy, sz);
 }
 
-pub(super) fn draw_apps_section(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: f32, w: f32) -> f32 {
+pub(super) fn draw_apps_grid(d2d: &mut D2d, st: &mut UiState, x: f32, y: f32, w: f32, vp_h: f32) {
     let t = st.theme.clone();
     let items = st.settings.home.pinned_apps.clone();
-
-    // No toggle; [+ Add app] + rail visible stepper [- 8 +] aligned cleanly on LEFT.
-    let add_r = Rect::new(x - 10.0, y, 88.0, 24.0);
-    draw_button(d2d, st, add_r, "+ Add app", BtnStyle::Neutral, HitAction::HomeOpenAddApp);
-
-    let rail_vis = st.settings.home.apps_rail_visible.clamp(4, 12);
-    let sx = add_r.x + add_r.w + 8.0;
-    let minus_r = Rect::new(sx, y, 22.0, 24.0);
-    let val_r = Rect::new(sx + 23.0, y, 28.0, 24.0);
-    let plus_r = Rect::new(sx + 52.0, y, 22.0, 24.0);
-    d2d.fill_rounded(val_r.x, val_r.y, val_r.w, val_r.h, 2.0, t.surface_bg);
-    d2d.stroke_rounded(val_r.x, val_r.y, val_r.w, val_r.h, 2.0, t.card_border, 1.0);
-    d2d.draw_text(&format!("{rail_vis}"), val_r.x, val_r.y, val_r.w, val_r.h, 11.0, t.text_bright, true, TextAlign::Center, true);
-    draw_button(d2d, st, minus_r, "−", BtnStyle::Neutral, HitAction::HomeStepAppsRail(-1));
-    draw_button(d2d, st, plus_r, "+", BtnStyle::Neutral, HitAction::HomeStepAppsRail(1));
-
-    let title = if st.apps_grid_max_scroll > 0.0 || items.len() > 12 {
-        format!("Apps & Folders   {}   ·  Rail max {rail_vis}  ·  Scroll for more", items.len())
-    } else {
-        format!("Apps & Folders   {}   ·  Rail max {rail_vis}", items.len())
-    };
-    d2d.draw_text(&title, plus_r.x + plus_r.w + 12.0, y, 420.0, 24.0, 12.0, t.text_dim, true, TextAlign::Left, true);
-    y += 32.0;
 
     if items.is_empty() {
         st.apps_grid_rect = Rect::new(0.0, 0.0, 0.0, 0.0);
         st.apps_grid_max_scroll = 0.0;
         st.apps_grid_scroll = 0.0;
-        let er = Rect::new(x - 10.0, y, w + 20.0, 40.0);
-        d2d.fill_rounded(er.x, er.y, er.w, er.h, 3.0, t.surface_bg);
-        d2d.stroke_rounded(er.x, er.y, er.w, er.h, 3.0, t.card_border, 1.0);
         d2d.draw_text(
             "No apps or folders pinned — click + Add app.",
-            er.x,
-            er.y,
-            er.w,
-            er.h,
+            x,
+            y,
+            w,
+            vp_h.max(40.0),
             11.5,
             t.text_dim,
             false,
             TextAlign::Center,
             true,
         );
-        return y + 48.0;
+        return;
     }
 
     let cols = 4usize;
     let gap = 8.0;
-    let tw = (w + 20.0 - gap * (cols as f32 - 1.0)) / cols as f32;
-    let th = 38.0;
+    let tw = (w - gap * (cols as f32 - 1.0)) / cols as f32;
+    let th = 40.0;
     let rows_used = items.len().div_ceil(cols);
     let total_h = rows_used as f32 * th + rows_used.saturating_sub(1) as f32 * gap;
-    // Show exact full rows filling cleanly down to the bottom bar padding (never slice a row in half at rest).
-    let avail_h = (st.content_clip.y + st.content_clip.h - y - 12.0).max(th);
-    let fit_rows = (((avail_h + gap) / (th + gap)).floor().max(2.0) as usize).min(rows_used);
-    let vp_h = fit_rows as f32 * th + fit_rows.saturating_sub(1) as f32 * gap;
-    let vp = Rect::new(x - 10.0, y, w + 20.0, vp_h);
-    let max_sc = (total_h - vp_h).max(0.0);
+    let vp = Rect::new(x, y, w, vp_h.max(th));
+    let max_sc = (total_h - vp.h).max(0.0);
     st.apps_grid_rect = vp;
     st.apps_grid_max_scroll = max_sc;
     st.apps_grid_scroll = st.apps_grid_scroll.clamp(0.0, max_sc);
@@ -88,7 +58,7 @@ pub(super) fn draw_apps_section(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: 
         let col = idx % cols;
         let row = idx / cols;
         let tr = Rect::new(
-            x - 10.0 + col as f32 * (tw + gap),
+            x + col as f32 * (tw + gap),
             y + row as f32 * (th + gap) - scroll,
             tw,
             th,
@@ -97,12 +67,11 @@ pub(super) fn draw_apps_section(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: 
             continue;
         }
         let hov = st.is_hovered(tr) && vp.contains(st.mx, st.my);
-        d2d.fill_rounded(tr.x, tr.y, tr.w, tr.h, 3.0, if hov { t.row_hover } else { t.surface_bg });
-        d2d.stroke_rounded(tr.x, tr.y, tr.w, tr.h, 3.0, if hov { t.outer_border } else { t.card_border }, 1.0);
+        d2d.fill_rounded(tr.x, tr.y, tr.w, tr.h, 2.0, if hov { t.ctrl_hover } else { t.row_hover });
+        d2d.stroke_rounded(tr.x, tr.y, tr.w, tr.h, 2.0, if hov { t.outer_border } else { t.card_border }, 1.0);
         draw_app_icon(d2d, st, &item.path, item.is_folder, tr.x + 19.0, tr.y + tr.h * 0.5, 18.0);
-        d2d.draw_text(&item.label, tr.x + 35.0, tr.y, tr.w - 54.0, tr.h, 11.3, t.text_bright, false, TextAlign::Left, true);
+        d2d.draw_text(&item.label, tr.x + 35.0, tr.y, tr.w - 54.0, tr.h, 11.4, t.text_bright, false, TextAlign::Left, true);
 
-        // Clip interactive hit rectangles strictly inside the visible viewport so scrolled tiles never steal clicks.
         let hit_top = tr.y.max(vp.y);
         let hit_bot = (tr.y + tr.h).min(vp.y + vp.h);
         if hit_bot > hit_top {
@@ -119,7 +88,6 @@ pub(super) fn draw_apps_section(d2d: &mut D2d, st: &mut UiState, x: f32, mut y: 
         }
     }
     d2d.pop_clip();
-    y + vp_h + 10.0
 }
 
 pub(super) fn draw_add_app_modal(d2d: &mut D2d, st: &mut UiState, win_w: f32, win_h: f32) {

@@ -8,7 +8,6 @@ pub mod browser;
 pub mod browser_tabs;
 pub mod clipboard_sync;
 pub mod companion;
-pub mod engine;
 pub mod events;
 pub mod executor;
 pub mod file_search;
@@ -26,13 +25,12 @@ pub mod server;
 pub mod settings;
 pub mod sound;
 pub mod spotify;
+pub mod text_util;
 pub mod trackpad;
 pub mod ui;
 pub mod updater;
 pub mod vocab;
-pub mod voice;
 pub mod volume;
-pub mod wake_word;
 pub mod window_mgr;
 pub mod youtube;
 
@@ -42,14 +40,13 @@ pub use std::process::Command;
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub use app_launcher::*;
-pub use engine::*;
 pub use executor::*;
 pub use file_search::*;
 pub use input::*;
 pub use island_bridge::*;
+pub use text_util::*;
 pub use vocab::*;
 pub use volume::*;
-pub use wake_word::*;
 pub use window_mgr::*;
 pub(crate) use spotify::SP_SESSION;
 pub(crate) use youtube::YT_SESSION;
@@ -74,10 +71,8 @@ pub use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use std::path::PathBuf;
-use std::sync::{atomic::AtomicBool, Arc, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
-pub static MIC_MUTED: AtomicBool = AtomicBool::new(false);
 
 fn ensure_single_instance(is_silent: bool) -> bool {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
@@ -179,11 +174,6 @@ fn main() {
                 }
             });
         }
-
-        let sc_voice = settings_state.clone();
-        std::thread::spawn(move || {
-            start_voice_engine(sc_voice);
-        });
     }
 
     ui::run_native_ui(settings_state, is_silent, verify_dir);
@@ -192,41 +182,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn wake_words_extract_cleanly_for_all_options() {
-        assert_eq!(
-            extract_command("Hey Nexus open chrome", true, "nexus").as_deref(),
-            Some("open chrome")
-        );
-        assert_eq!(extract_command("nexus", true, "nexus").as_deref(), Some(""));
-        assert_eq!(
-            extract_command("ok nexas pause", true, "nexus").as_deref(),
-            Some("pause")
-        );
-        assert_eq!(
-            extract_command("Hey Jarvis open chrome", true, "jarvis").as_deref(),
-            Some("open chrome")
-        );
-        assert_eq!(
-            extract_command("Jarvish", true, "jarvis").as_deref(),
-            Some("")
-        );
-        assert_eq!(
-            extract_command("hey service lock pc", true, "jarvis").as_deref(),
-            Some("lock pc")
-        );
-        assert_eq!(
-            extract_command("Hey Nova volume up", true, "nova").as_deref(),
-            Some("volume up")
-        );
-        assert_eq!(
-            extract_command("ok nova pause", true, "nova").as_deref(),
-            Some("pause")
-        );
-        assert_eq!(extract_command("nova", true, "nova").as_deref(), Some(""));
-        assert_eq!(extract_command("tell me about chrome", true, "nova"), None);
-    }
 
     #[test]
     fn search_routing_uses_browser_by_default_and_handles_explicit_browser() {

@@ -4,7 +4,7 @@
 
 use crate::app_launcher::parse_full_search_intent;
 use crate::browser;
-use crate::wake_word::{norm, url_encode};
+use crate::text_util::{norm, url_encode};
 
 pub(crate) struct BrowserTabBatch {
     pub service: String,
